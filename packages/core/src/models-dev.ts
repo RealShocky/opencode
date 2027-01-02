@@ -74,9 +74,15 @@ const SourceReasoning = ConfigProvider.Reasoning.mapMembers(
 
 // API entries and modes are lists models.dev keeps adding to, so each is decoded on its own and an
 // entry this version doesn't understand is skipped instead of failing the model.
+const SourceApiModalities = Schema.Struct({
+  input: Schema.optional(Schema.Array(Schema.String)),
+  output: Schema.optional(Schema.Array(Schema.String)),
+})
+
 const SourceApi = Schema.Struct({
   base_url: Schema.optional(Schema.String),
   path: Schema.optional(Schema.String),
+  modalities: Schema.optional(SourceApiModalities),
   capabilities: Schema.optional(
     Schema.Struct({
       // Format names this version doesn't know are skipped when the route is built.
@@ -227,6 +233,7 @@ const decodeModalities = Schema.decodeUnknownOption(SourceModel.fields.modalitie
 type Route = {
   readonly protocol: string
   readonly reasoning?: typeof SourceReasoning.Type
+  readonly modalities?: typeof SourceApiModalities.Type
   /** Unset for a realtime model: a voice session starts through its API, not a package. */
   readonly package?: string
   readonly freeform?: Model.Capabilities["freeform"]
@@ -357,8 +364,38 @@ const normalize = Effect.fnUntraced(function* (catalog: Record<string, unknown>,
           variants,
           ...(speeds ? { speed: { base: id, id: name, faster: !SLOWER.has(tier) } } : {}),
         })
+        // A chat model that also exposes a decisions API (such as openai/gpt-6-luna) gets a companion
+        // "<id>-decision" entry pointing at the same upstream modelID, since provider catalogs key by id.
+        const decisionID = Model.ID.make(`${source.model.id}-decision`)
+        const decisionRoute =
+          source.model.type === "chat" && !ids.has(decisionID)
+            ? route(providerID, { ...source.model, type: "decision" }, unknown, prefer)
+            : undefined
         return [
           base,
+          ...(decisionRoute
+            ? [
+                modelInfo(
+                  providerID,
+                  { packageName, baseURL },
+                  decisionID,
+                  {
+                    model: {
+                      ...source.model,
+                      type: "decision",
+                      modalities: { input: source.model.modalities.input, output: ["decision"] },
+                      capabilities: {
+                        ...source.model.capabilities,
+                        tools: { supported: false },
+                        reasoning: { supported: false },
+                      },
+                    },
+                    route: decisionRoute,
+                  },
+                  { name: `${source.model.name} Decision`, cost: baseCost, variants: [] },
+                ),
+              ]
+            : []),
           ...tiers.flatMap((tier) => {
             // A mode the catalog already lists for the tier keeps its ID ("oci-priority"), so saved IDs still work.
             // Otherwise "priority" is named for what people know it as: fast.
@@ -506,6 +543,7 @@ function route(
   return {
     protocol,
     reasoning: api.capabilities?.reasoning,
+    ...(api.modalities ? { modalities: api.modalities } : {}),
     package: packageName,
     freeform: api.capabilities?.tools?.freeform?.filter(knownFreeformFormat),
     // An empty base_url is how models.dev says it has no URL for the API.
@@ -875,7 +913,10 @@ function modelInfo(
     capabilities: {
       tools: model.capabilities.tools.supported,
       ...(source.route.freeform && { freeform: source.route.freeform }),
-      ...modelModalities(model.modalities),
+      ...modelModalities({
+        input: source.route.modalities?.input ?? model.modalities.input,
+        output: source.route.modalities?.output ?? model.modalities.output,
+      }),
       temperature: model.capabilities.temperature,
     },
     variants: input.variants ?? [],

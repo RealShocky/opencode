@@ -567,18 +567,35 @@ function resourceQuery(resource: string) {
 // https://learn.microsoft.com/azure/azure-resource-manager/management/resource-name-rules
 function deployedModels(deployments: readonly Deployment[], catalog: readonly Model.MutableInfo[]) {
   const models = new Map(catalog.map((model) => [model.id.toLowerCase(), model]))
+  const names = new Set(deployments.map((deployment) => deployment.name.toLowerCase()))
   return new Map(
     deployments.flatMap((deployment) => {
       const model = catalogModel(models, deployment)
       if (!model) return []
       const id = Model.ID.make(deployment.name.toLowerCase())
+      const modelID = Model.ID.make(deployment.name)
       const info: Model.MutableInfo = {
         ...structuredClone(model),
         id,
-        modelID: Model.ID.make(deployment.name),
+        modelID,
         name: id === model.id.toLowerCase() ? model.name : `${model.name} (${deployment.name})`,
       }
-      return [[id, info] as const]
+      // Keep a chat model's companion decision entry (e.g. gpt-6-luna-decision) wired to the same deployment.
+      const companion = models.get(`${model.id.toLowerCase()}-decision`)
+      const decisionID = Model.ID.make(`${id}-decision`)
+      if (companion?.type !== "decision" || companion.modelID !== model.id || names.has(decisionID)) {
+        return [[id, info] as const]
+      }
+      const decision: Model.MutableInfo = {
+        ...structuredClone(companion),
+        id: decisionID,
+        modelID,
+        name: id === model.id.toLowerCase() ? companion.name : `${companion.name} (${deployment.name})`,
+      }
+      return [
+        [id, info] as const,
+        [decisionID, decision] as const,
+      ]
     }),
   )
 }
