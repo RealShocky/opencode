@@ -1336,4 +1336,4 @@ cargo test --locked --workspace --all-features --examples
 cargo test --locked --workspace --all-features
 ```
 
-Every `<!-- quickstart: <region> -->` and `<!-- example: <name>#<region> -->` block in this README is compile-checked and verified against `crates/opencode-ai-replay/tests/readme_snippets.rs` and `crates/opencode-ai/examples/<name>.rs`. See `packages/ai-rs/AGENTS.md` for fuzzing (`packages/ai-rs/fuzz/`) and the crates.io trusted-publishing release workflow (`.github/workflows/release-ai-rs.yml`).
+Every `<!-- quickstart: <region> -->` and `<!-- example: <name>#<region> -->` block in this README is compile-checked and verified against `crates/opencode-ai-replay/tests/readme_snippets.rs` and `crates/opencode-ai/examples/<name>.rs`. See `packages/ai-rs/AGENTS.md` for fuzzing (`packages/ai-rs/fuzz/`) and the crates.io trusted-publishing release workflow (`.github/workflows/release-ai.yml`).

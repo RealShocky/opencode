@@ -70,14 +70,17 @@ cargo +nightly fuzz run sse_decoder -- -max_total_time=120       # run one targe
 
 ## Releasing
 
-`opencode-ai` publishes to crates.io via GitHub Actions trusted publishing (OIDC) in `.github/workflows/release-ai-rs.yml` (never run `cargo publish` directly from a workstation):
+`opencode-ai` publishes to crates.io via GitHub Actions trusted publishing (OIDC) in `.github/workflows/release-ai.yml` (never run `cargo publish` directly from a workstation):
 
 ```bash
 # Rehearsal: runs fmt, clippy, tests, examples, rustdoc, and `cargo publish --dry-run`.
-gh workflow run release-ai-rs.yml --ref dev -f version=0.1.0
+gh workflow run release-ai.yml --ref dev -f target=rust -f rs_version=1.0.0
 
 # Publish to crates.io via crates.io trusted publishing (OIDC) in the `release` environment.
-gh workflow run release-ai-rs.yml --ref dev -f version=0.1.0 -f publish=true
+gh workflow run release-ai.yml --ref dev -f target=rust -f rs_version=1.0.0 -f publish=true
+
+# Or release both @opencode/ai and opencode-ai together (neither publishes unless both verify jobs pass).
+gh workflow run release-ai.yml --ref dev -f target=all -f ts_version=2.8.0 -f rs_version=1.0.0 -f publish=true
 ```
 
-The `version` input must match `packages/ai-rs/Cargo.toml` (`workspace.package.version`), and publishes only run on `refs/heads/dev` after the full verification job passes.
+The `rs_version` input must match `packages/ai-rs/Cargo.toml` (`workspace.package.version`), and publishes only run on `refs/heads/dev` after the verification job(s) pass.
