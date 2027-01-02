@@ -3281,6 +3281,7 @@ declare module "opencode:plugin" {
       devices?: {
         management?: boolean | null
         p2pPairing?: boolean | null
+        p2pError?: string | null
         relays?: string[] | null
       } | null
     } | null

@@ -135,6 +135,18 @@ describe("formatPairOutput", () => {
     const withBase = formatPairOutput({ urls: ["https://remote.example/base"], code, expiresIn: 300, devices: false })
     expect(withBase).toContain(`  https://remote.example/auth/connect/${code}`)
     expect(withBase).toContain(qr({ code, urls: ["https://remote.example"], p2p: false }))
+
+    const withErr = formatPairOutput({
+      urls,
+      code,
+      expiresIn: 300,
+      devices: false,
+      p2pError: "GLIBC_2.36 not found",
+    })
+    expect(withErr).toContain("  P2P pairing unavailable: GLIBC_2.36 not found")
+    expect(
+      formatPairOutput({ urls, code, expiresIn: 300, devices: true, p2pError: "GLIBC_2.36 not found" }),
+    ).not.toContain("P2P pairing unavailable")
   })
 
   test("formatWorkerJoinHint includes --relay for custom relays and --server when p2pPairing is false", () => {
@@ -163,6 +175,12 @@ describe("formatPairOutput", () => {
         experimental: { devices: { p2pPairing: false } },
       }),
     ).toBeUndefined()
+    expect(
+      formatWorkerJoinHint(code, {
+        urls: ["http://127.0.0.1:4096"],
+        experimental: { devices: { p2pPairing: false, p2pError: "unsupported platform (linux-x64-musl)" } },
+      }),
+    ).toBe("P2P pairing unavailable: unsupported platform (linux-x64-musl)")
     expect(
       formatWorkerJoinHint(
         code,

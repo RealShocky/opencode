@@ -24,6 +24,7 @@ export const ServerInfo = Schema.Struct({
         Schema.Struct({
           management: Schema.optional(Schema.Boolean),
           p2pPairing: Schema.optional(Schema.Boolean),
+          p2pError: Schema.optional(Schema.String),
           relays: Schema.optional(Schema.Array(Schema.String)),
         }),
       ),

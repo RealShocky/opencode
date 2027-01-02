@@ -1751,7 +1751,8 @@ describe("Devices Phase 1 real Effect server integration", () => {
       )
       expect(yield* srv.devices.lookupByKey(phoneKey)).toBeUndefined()
 
-      // device_relays: [] disables relays.
+      // device_relays: [] disables relays without eagerly loading the native binding or reporting p2pError.
+      let noRelayLoads = 0
       const noRelaySrv = yield* bootRealEffectServer({ devicesFlag: true, deviceRelays: [] })
       yield* noRelaySrv.deviceP2p
         .attach({
@@ -1759,16 +1760,27 @@ describe("Devices Phase 1 real Effect server integration", () => {
           isServerReady: () => true,
         })
         .pipe(
-          Effect.provideService(P2p.Testing, { offline: false, load: async () => fakeBinding, watch: () => {} }),
+          Effect.provideService(P2p.Testing, {
+            offline: false,
+            load: async () => {
+              noRelayLoads += 1
+              return fakeBinding
+            },
+            loadError: () => "should not be reported",
+            watch: () => {},
+          }),
           Effect.provideService(Scope.Scope, noRelaySrv.serverScope),
         )
+      expect(noRelayLoads).toBe(0)
       expect(noRelaySrv.deviceP2p.relays()).toEqual([])
       const noRelayInfo = (yield* Effect.promise(() =>
         Effect.runPromise(noRelaySrv.req("/api/info", { headers: { authorization: PASSWORD_AUTH } })).then((r) =>
           r.json(),
         ),
-      )) as { experimental?: { devices?: { p2pPairing?: boolean } } }
+      )) as { experimental?: { devices?: { p2pPairing?: boolean; p2pError?: string } } }
       expect(noRelayInfo.experimental?.devices?.p2pPairing).toBe(false)
+      expect(noRelayInfo.experimental?.devices?.p2pError).toBeUndefined()
+
       expect(
         (
           yield* noRelaySrv.req("/api/experimental/pair", {
@@ -1894,13 +1906,15 @@ describe("Devices Phase 1 real Effect server integration", () => {
       expect(srv.deviceP2p.isAvailable()).toBe(false)
       const evictedInfo = (yield* Effect.promise(() =>
         Effect.runPromise(srv.req("/api/info", { headers: { authorization: PASSWORD_AUTH } })).then((r) => r.json()),
-      )) as { experimental?: { devices?: { p2pPairing?: boolean } } }
+      )) as { experimental?: { devices?: { p2pPairing?: boolean; p2pError?: string } } }
       expect(evictedInfo.experimental?.devices?.p2pPairing).toBe(false)
+      expect(evictedInfo.experimental?.devices?.p2pError).toBe("relay error: duplicate_login: replaced")
 
       yield* srv.deviceP2p.ensureBound()
       expect(binds).toBe(2)
       expect(srv.deviceP2p.isBound()).toBe(true)
       expect(srv.deviceP2p.isAvailable()).toBe(true)
+      expect(srv.deviceP2p.error()).toBeUndefined()
 
       // 11c. pairStatus returns dev_* id and platform for worker-only rows.
       yield* srv.devices.enrollP2pDevice({
@@ -1958,8 +1972,64 @@ describe("Devices Phase 1 real Effect server integration", () => {
         fetch(`${HttpServer.formatAddress(noP2p.address)}/api/info`, {
           headers: { authorization: PASSWORD_AUTH },
         }).then((r) => r.json()),
-      )) as { experimental?: { devices?: { p2pPairing?: boolean } } }
+      )) as { experimental?: { devices?: { p2pPairing?: boolean; p2pError?: string } } }
       expect(noP2pInfo.experimental?.devices?.p2pPairing).toBe(false)
+      expect(noP2pInfo.experimental?.devices?.p2pError).toBeUndefined()
+    }),
+  )
+
+  it.live("12. /api/info exposes p2pError on native binding load failure and loads lazily on relay reload", () =>
+    Effect.gen(function* () {
+      let currentRelays: ReadonlyArray<string> | undefined = []
+      const flagOverride = DevicesFlag.node.replace(
+        makeGlobalNode({
+          service: DevicesFlag.Service,
+          layer: Layer.succeed(
+            DevicesFlag.Service,
+            DevicesFlag.Service.of({
+              enabled: Effect.succeed(true),
+              relays: Effect.sync(() => currentRelays),
+            }),
+          ),
+          deps: [],
+        }),
+      )
+      const srv = yield* bootRealEffectServer({ devicesFlag: true, overrides: [flagOverride] })
+      let loads = 0
+      const loaded = Promise.withResolvers<void>()
+      yield* srv.deviceP2p
+        .attach({
+          emitConnection: (socket) => srv.rawServer.emit("connection", socket),
+          isServerReady: () => true,
+        })
+        .pipe(
+          Effect.provideService(P2p.Testing, {
+            offline: false,
+            load: async () => {
+              loads += 1
+              loaded.resolve()
+              return undefined
+            },
+            loadError: () => "GLIBC_2.36 not found",
+            watch: () => {},
+          }),
+          Effect.provideService(Scope.Scope, srv.serverScope),
+        )
+      expect(loads).toBe(0)
+      expect(srv.deviceP2p.error()).toBeUndefined()
+      yield* Effect.yieldNow
+
+      currentRelays = ["wss://relay.example/ws"]
+      yield* Context.get(srv.context, Bus.Service).publish(ConfigEvent.Updated, {})
+      yield* Effect.promise(() => loaded.promise)
+      yield* Effect.yieldNow
+      expect(loads).toBe(1)
+
+      const info = (yield* Effect.promise(() =>
+        Effect.runPromise(srv.req("/api/info", { headers: { authorization: PASSWORD_AUTH } })).then((r) => r.json()),
+      )) as { experimental?: { devices?: { p2pPairing?: boolean; p2pError?: string } } }
+      expect(info.experimental?.devices?.p2pPairing).toBe(false)
+      expect(info.experimental?.devices?.p2pError).toBe("GLIBC_2.36 not found")
     }),
   )
 })

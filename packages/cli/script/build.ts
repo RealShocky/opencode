@@ -249,16 +249,14 @@ export async function loadBinding(): Promise<Binding | undefined> {
       extractedPath = await extracted
     } catch (err) {
       extracted = undefined
-      console.warn("blood-p2p native library extraction failed; P2P unavailable:", err)
-      return undefined
+      return recordLoadError(formatLoadError(err, "failed to extract native library"))
     }
   }
   const resolveLibPath = (explicit?: string) => explicit ?? envLib() ?? extractedPath
   try {
     loadBloodP2p(resolveLibPath())
   } catch (err) {
-    console.warn("blood-p2p native library failed to load; P2P unavailable:", err)
-    return undefined
+    return recordLoadError(formatLoadError(err))
   }
   const rawBun = p2pBun as unknown as BunBinding
   const rawPair = p2pPair as unknown as PairBinding
@@ -282,12 +280,13 @@ export async function loadBinding(): Promise<Binding | undefined> {
     deriveTokenLookupKey: rawPair.deriveTokenLookupKey,
     TokenPairTable: rawPair.TokenPairTable,
   }
+  loadError = undefined
   return { bun, pair }
 }
 export default loadBinding
 `
           : `export async function loadBinding(): Promise<Binding | undefined> {
-  return undefined
+  return recordLoadError(${JSON.stringify(`unsupported platform (${item.os}-${item.arch}${item.abi ? `-${item.abi}` : ""})`)})
 }
 export default loadBinding
 `

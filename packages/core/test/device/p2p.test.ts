@@ -8,6 +8,8 @@ import loadBinding, {
   CloseReason,
   MAX_FRAME_BYTES,
   SigAlg,
+  formatLoadError,
+  lastLoadError,
   type Binding,
   type BindOptions,
   type CloseReasonCode,
@@ -326,17 +328,39 @@ const tempIdentityLayers = (directory: string) =>
     ),
   ])
 
+const SUPPORTED_P2P_PLATFORMS = new Set(["linux-x64", "linux-arm64", "darwin-arm64", "darwin-x64", "win32-x64"])
+
+function isSupportedP2pPlatform(): boolean {
+  if (!SUPPORTED_P2P_PLATFORMS.has(`${process.platform}-${process.arch}`)) return false
+  if (process.platform !== "linux") return true
+  const report = process.report?.getReport() as { header?: { glibcVersionRuntime?: string } } | undefined
+  return Boolean(report?.header?.glibcVersionRuntime)
+}
+
 describe("p2p-binding", () => {
-  test("loads @anomaly/p2p binding when installed (or returns undefined cleanly if absent)", async () => {
+  test.skipIf(!isSupportedP2pPlatform())("loads @anomaly/p2p binding on supported platforms", async () => {
     const loaded = await loadBinding()
-    if (loaded !== undefined) {
-      expect(typeof loaded.bun.bind).toBe("function")
-      expect(typeof loaded.pair.TokenPairTable).toBe("function")
-      expect(loaded.pair.TOKEN_PAIR_PROTOCOL).toBe("opencode-pair-token/2")
-      expect(loaded.pair.generatePairToken()).toMatch(/^[A-Za-z0-9_-]{21}[AQgw]$/)
-    } else {
-      expect(loaded).toBeUndefined()
+    if (loaded === undefined) {
+      throw new Error(
+        `Expected @anomaly/p2p binding to load on ${process.platform}-${process.arch}: ${lastLoadError() ?? "unknown error"}`,
+      )
     }
+    expect(lastLoadError()).toBeUndefined()
+    expect(typeof loaded.bun.bind).toBe("function")
+    expect(typeof loaded.pair.TokenPairTable).toBe("function")
+    expect(loaded.pair.TOKEN_PAIR_PROTOCOL).toBe("opencode-pair-token/2")
+    expect(loaded.pair.generatePairToken()).toMatch(/^[A-Za-z0-9_-]{21}[AQgw]$/)
+  })
+
+  test("formatLoadError sanitizes control characters, home paths, and long messages", () => {
+    const home = process.env.HOME || process.env.USERPROFILE
+    const raw = `Failed to open\n\t"${home ?? "/tmp"}/libblood_p2p.so"\x00: ${"x".repeat(400)}`
+    const formatted = formatLoadError(new Error(raw), "failed to load")
+    expect(formatted.startsWith("failed to load: Failed to open ")).toBe(true)
+    expect(formatted).not.toContain("\n")
+    expect(formatted).not.toContain("\x00")
+    if (home && home.length > 1) expect(formatted).not.toContain(home)
+    expect(formatted.length).toBeLessThanOrEqual(300)
   })
 })
 

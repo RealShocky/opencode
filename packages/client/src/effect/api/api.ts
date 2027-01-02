@@ -64,6 +64,7 @@ export type ServerInfoOutput = {
           | {
               readonly management?: boolean | undefined
               readonly p2pPairing?: boolean | undefined
+              readonly p2pError?: string | undefined
               readonly relays?: ReadonlyArray<string> | undefined
             }
           | undefined

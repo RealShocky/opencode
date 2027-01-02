@@ -11,6 +11,7 @@ import loadBinding, {
   MAX_FRAME_BYTES,
   SigAlg,
   TOKEN_PAIR_PROTOCOL,
+  lastLoadError,
   type Binding,
   type BunBinding,
   type CloseReasonCode,
@@ -386,9 +387,10 @@ export interface EndpointHandle {
 export const Testing = Context.Reference<{
   readonly offline: boolean
   readonly load: () => Promise<Binding | undefined>
+  readonly loadError?: () => string | undefined
   readonly watch: (endpoint: PeerEndpoint) => void
 }>("@opencode/MachineP2p/Testing", {
-  defaultValue: () => ({ offline: false, load: loadBinding, watch: () => {} }),
+  defaultValue: () => ({ offline: false, load: loadBinding, loadError: lastLoadError, watch: () => {} }),
 })
 
 function bytesEqual(a: Uint8Array, b: Uint8Array): boolean {

@@ -22,6 +22,8 @@ pub struct ServerInfoExperimentalDevices {
     pub management: Option<bool>,
     #[serde(rename = "p2pPairing", default, skip_serializing_if = "Option::is_none")]
     pub p2p_pairing: Option<bool>,
+    #[serde(rename = "p2pError", default, skip_serializing_if = "Option::is_none")]
+    pub p2p_error: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub relays: Option<Vec<String>>,
 }

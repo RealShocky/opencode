@@ -29807,6 +29807,16 @@
                               }
                             ]
                           },
+                          "p2pError": {
+                            "anyOf": [
+                              {
+                                "type": "string"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
                           "relays": {
                             "anyOf": [
                               {

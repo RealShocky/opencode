@@ -41,6 +41,9 @@ export const ServerHandler = HttpApiBuilder.group(Api, "server.server", (handler
             }
           }
           const relays = [...deviceP2p.relays()]
+          const isDenied = (yield* denied) !== undefined
+          const p2pPairing = deviceP2p.isAvailable() && relays.length > 0 && !isDenied
+          const p2pError = !p2pPairing && !isDenied ? deviceP2p.error() : undefined
           return {
             version: info.app.version ?? "unknown",
             pid: process.pid ?? 0,
@@ -53,7 +56,8 @@ export const ServerHandler = HttpApiBuilder.group(Api, "server.server", (handler
             experimental: {
               devices: {
                 management: true,
-                p2pPairing: deviceP2p.isAvailable() && relays.length > 0 && (yield* denied) === undefined,
+                p2pPairing,
+                ...(p2pError !== undefined ? { p2pError } : {}),
                 relays,
               },
             },

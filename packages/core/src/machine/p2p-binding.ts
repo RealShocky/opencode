@@ -293,6 +293,37 @@ const bunPackage = "@anomaly/p2p/bun"
 const ffiPackage = "@anomaly/p2p/ffi"
 const pairPackage = "@anomaly/p2p/pair-token"
 
+const MAX_LOAD_ERROR_LENGTH = 300
+
+let loadError: string | undefined
+
+/** Formats a P2P load/bind/signal error as a concise, single-line, sanitized string. */
+export function formatLoadError(err: unknown, prefix?: string): string {
+  const raw = err instanceof Error ? err.message : String(err)
+  const home = typeof process !== "undefined" ? process.env.HOME || process.env.USERPROFILE : undefined
+  const redacted = home && home.length > 1 ? raw.replaceAll(home, "~") : raw
+  const cleaned = Array.from(redacted, (ch) => {
+    const code = ch.charCodeAt(0)
+    return code < 0x20 || code === 0x7f ? " " : ch
+  })
+    .join("")
+    .replace(/\s+/g, " ")
+    .trim()
+  const message = cleaned.length > 0 ? cleaned : "unknown error"
+  const full = prefix ? `${prefix}: ${message}` : message
+  return full.length > MAX_LOAD_ERROR_LENGTH ? `${full.slice(0, MAX_LOAD_ERROR_LENGTH - 1)}…` : full
+}
+
+/** Returns the sanitized reason the most recent `loadBinding()` call returned `undefined`, if any. */
+export function lastLoadError(): string | undefined {
+  return loadError
+}
+
+function recordLoadError(reason: string): undefined {
+  loadError = reason
+  return undefined
+}
+
 function loadModule<T>(specifier: string, requireFn: NodeRequire): T {
   // Use createRequire only (Bun loads ESM via require natively); dynamic import(variable) fails Miniflare's
   // workerd module analyzer with ERR_MODULE_DYNAMIC_SPEC.
@@ -304,19 +335,25 @@ let cached: Promise<Binding | undefined> | undefined
 /**
  * Lazily loads `@anomaly/p2p/bun` and `@anomaly/p2p/pair-token`, verifying the native shared library
  * opens cleanly via `loadBloodP2p`. Returns `undefined` on runtimes without Bun FFI (`workerd`, Node SEA,
- * missing or incompatible platform binaries) without throwing or retrying.
+ * missing or incompatible platform binaries) without throwing or retrying, recording the reason in `lastLoadError()`.
  */
 export async function loadBinding(): Promise<Binding | undefined> {
   if (cached !== undefined) return cached
   cached = (async (): Promise<Binding | undefined> => {
-    if (typeof (globalThis as Record<string, unknown>).Bun === "undefined") return undefined
-    if (typeof import.meta.url !== "string" || import.meta.url.length === 0) return undefined
+    if (typeof (globalThis as Record<string, unknown>).Bun === "undefined") {
+      return recordLoadError("Bun FFI runtime is unavailable")
+    }
+    if (typeof import.meta.url !== "string" || import.meta.url.length === 0) {
+      return recordLoadError("module URL is unavailable")
+    }
     try {
       const req = createRequire(import.meta.url)
       const rawBun = loadModule<BunBinding>(bunPackage, req)
       const ffi = loadModule<{ readonly loadBloodP2p?: (libPath?: string) => unknown }>(ffiPackage, req)
       const pair = loadModule<PairBinding>(pairPackage, req)
-      if (typeof rawBun?.bind !== "function" || typeof pair?.TokenPairTable !== "function") return undefined
+      if (typeof rawBun?.bind !== "function" || typeof pair?.TokenPairTable !== "function") {
+        return recordLoadError("@anomaly/p2p exports are incomplete")
+      }
       const resolveLibPath = (explicit?: string) =>
         explicit ?? (process.env.OPENCODE_P2P_LIB || process.env.BLOOD_P2P_LIB || undefined)
       if (typeof ffi?.loadBloodP2p === "function") {
@@ -329,9 +366,10 @@ export async function loadBinding(): Promise<Binding | undefined> {
           return rawBun.bind(libPath !== undefined ? { ...options, libPath } : options)
         },
       }
+      loadError = undefined
       return { bun, pair }
-    } catch {
-      return undefined
+    } catch (err) {
+      return recordLoadError(formatLoadError(err))
     }
   })()
   return cached

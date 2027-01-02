@@ -31,6 +31,7 @@ export function formatPairOutput(input: {
   readonly expiresIn: number
   readonly devices?: boolean
   readonly relayUnavailable?: boolean
+  readonly p2pError?: string
   readonly relays?: ReadonlyArray<string>
 }) {
   const devices = input.devices === true
@@ -55,7 +56,11 @@ export function formatPairOutput(input: {
     [
       "",
       `  Open a link to connect. Links work once and expire in ${Math.round(input.expiresIn / 60)} minutes.`,
-      ...(input.relayUnavailable ? ["", `  ${RELAY_UNAVAILABLE_NOTE}`] : []),
+      ...(input.relayUnavailable
+        ? ["", `  ${RELAY_UNAVAILABLE_NOTE}`]
+        : !devices && input.p2pError
+          ? ["", `  P2P pairing unavailable: ${input.p2pError}`]
+          : []),
       "",
       ...(links.length ? links.map((link) => `  ${link}`) : ["  (no server URLs)"]),
       ...(qrPayload
@@ -106,7 +111,11 @@ export function formatWorkerJoinHint(
   info: {
     readonly urls: ReadonlyArray<string>
     readonly experimental?: {
-      readonly devices?: { readonly p2pPairing?: boolean; readonly relays?: ReadonlyArray<string> }
+      readonly devices?: {
+        readonly p2pPairing?: boolean
+        readonly p2pError?: string
+        readonly relays?: ReadonlyArray<string>
+      }
     }
   },
   p2pPublished?: boolean,
@@ -123,6 +132,11 @@ export function formatWorkerJoinHint(
     const cmd = server ? `opencode-link join --server ${shellQuote(server)} -- ${shellQuote(code)}` : undefined
     if (p2pPairing === true && p2pPublished === false) {
       return cmd ? [WORKER_RELAY_UNAVAILABLE_NOTE, cmd].join(EOL) : WORKER_RELAY_UNAVAILABLE_NOTE
+    }
+    const p2pError = info.experimental?.devices?.p2pError
+    if (p2pPairing === false && p2pError) {
+      const note = `P2P pairing unavailable: ${p2pError}`
+      return cmd ? [note, cmd].join(EOL) : note
     }
     return cmd
   }
@@ -165,6 +179,8 @@ export default Runtime.handler(
       const urls = Option.isSome(input.url) ? [input.url.value] : info.urls
       const pairing = yield* Effect.tryPromise({ try: () => client.server.pair(), catch: (cause) => cause })
       const p2pPairing = info.experimental?.devices?.p2pPairing === true
+      const p2pError =
+        info.experimental?.devices?.p2pPairing === false ? info.experimental.devices.p2pError : undefined
       const p2pPublished = pairing.experimental?.p2pPublished
       process.stdout.write(
         formatPairOutput({
@@ -173,6 +189,7 @@ export default Runtime.handler(
           expiresIn: pairing.expires_in,
           devices: p2pPublished ?? p2pPairing,
           relayUnavailable: p2pPairing && p2pPublished === false,
+          p2pError,
           relays: info.experimental?.devices?.relays,
         }),
       )
@@ -206,6 +223,7 @@ export default Runtime.handler(
         expiresIn: pairing.expires_in,
         devices,
         relayUnavailable: target.devices && p2pPublished === false,
+        p2pError: target.p2pError,
         relays: target.relays,
       }),
     )
@@ -281,6 +299,7 @@ const pairingTarget = Effect.fnUntraced(function* (
   return {
     urls: Option.isSome(input.url) ? [input.url.value] : info.urls,
     devices: info.experimental?.devices?.p2pPairing === true,
+    p2pError: info.experimental?.devices?.p2pPairing === false ? info.experimental.devices.p2pError : undefined,
     relays: info.experimental?.devices?.relays,
   }
 })
@@ -296,6 +315,7 @@ const remoteTarget = Effect.fnUntraced(function* (client: ReturnType<typeof Open
     return {
       urls: [url],
       devices: info.experimental?.devices?.p2pPairing === true,
+      p2pError: info.experimental?.devices?.p2pPairing === false ? info.experimental.devices.p2pError : undefined,
       relays: info.experimental?.devices?.relays,
     }
   })

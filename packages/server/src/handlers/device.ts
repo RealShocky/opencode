@@ -13,7 +13,7 @@ import { describeRefusal, NotSent } from "@opencode/core/machine/driver"
 import { Identity } from "@opencode/core/machine/identity"
 import { Machines } from "@opencode/core/machine/machines"
 import { CloseReason, type CloseReasonCode, P2p, SigAlg } from "@opencode/core/machine/p2p"
-import { DEFAULT_RELAY_URL, type TokenPairTable } from "@opencode/core/machine/p2p-binding"
+import { DEFAULT_RELAY_URL, formatLoadError, type TokenPairTable } from "@opencode/core/machine/p2p-binding"
 import { PushList } from "@opencode/core/push/list"
 import { AbsolutePath } from "@opencode/core/schema"
 import { Workspace } from "@opencode/core/workspace"
@@ -38,7 +38,7 @@ import type { Machine } from "@opencode/schema/machine"
 import { makeGlobalNode } from "@opencode/util/effect/app-node"
 import { FSUtil } from "@opencode/util/fs-util"
 import { Global } from "@opencode/util/global"
-import { Context, Effect, Exit, Fiber, Layer, Option, Schedule, Schema, Scope, Semaphore, Stream } from "effect"
+import { Cause, Context, Effect, Exit, Fiber, Layer, Option, Schedule, Schema, Scope, Semaphore, Stream } from "effect"
 import type { HttpServerRequest } from "effect/http"
 import { HttpApiSchema } from "effect/http-api"
 import { ServerAuth } from "../auth"
@@ -207,6 +207,7 @@ export namespace DeviceP2p {
   export interface Interface {
     readonly isAvailable: () => boolean
     readonly isBound: () => boolean
+    readonly error: () => string | undefined
     readonly relays: () => ReadonlyArray<string>
     readonly activeConnections: (deviceId: string) => number
     readonly ensureBound: () => Effect.Effect<void>
@@ -244,6 +245,7 @@ export namespace DeviceP2p {
         let configuredRelays: ReadonlyArray<string> | undefined
         let canBind = false
         let signalFatal = false
+        let lastError: string | undefined
         let ensureBound: Effect.Effect<void> | undefined
         let attachScope: Scope.Scope | undefined
         let onConfigEnabled: (() => Effect.Effect<void>) | undefined
@@ -343,6 +345,7 @@ export namespace DeviceP2p {
         const shutdown = Effect.fn("DeviceP2p.shutdown")(function* () {
           canBind = false
           signalFatal = false
+          lastError = undefined
           ensureBound = undefined
           attachScope = undefined
           onConfigEnabled = undefined
@@ -378,6 +381,7 @@ export namespace DeviceP2p {
               if (denied !== undefined) {
                 canBind = false
                 signalFatal = false
+                lastError = undefined
                 yield* cancelRetry
                 yield* pairing.cancelAll("policy")
                 streamTracker.revokeAllPaired()
@@ -393,6 +397,7 @@ export namespace DeviceP2p {
               if (!nowEnabled) {
                 canBind = false
                 signalFatal = false
+                lastError = undefined
                 yield* cancelRetry
                 // Only tear down and cancel pending pairing codes on a true -> false transition so unrelated
                 // config edits never wipe HTTP pairing codes for servers where `devices` was already off.
@@ -456,6 +461,22 @@ export namespace DeviceP2p {
               )
             })
 
+          let warnedLoadError = false
+          const loadP2pBinding = Effect.gen(function* () {
+            const binding = yield* Effect.promise(() => testing.load())
+            if (binding) {
+              if (!signalFatal) lastError = undefined
+              return binding
+            }
+            const reason = testing.loadError?.()
+            lastError = reason
+            if (reason !== undefined && !warnedLoadError) {
+              warnedLoadError = true
+              yield* Effect.logWarning("blood-p2p native library failed to load; P2P pairing unavailable", { reason })
+            }
+            return undefined
+          })
+
           const bindIfAllowed = Effect.gen(function* () {
             if (handle) return
             if (!(yield* enabled)) return
@@ -464,7 +485,7 @@ export namespace DeviceP2p {
             configuredRelays = yield* relaysConfig
             if (configuredRelays !== undefined && configuredRelays.length === 0) return
 
-            const binding = yield* Effect.promise(() => testing.load())
+            const binding = yield* loadP2pBinding
             if (!binding) {
               canBind = false
               return
@@ -499,6 +520,7 @@ export namespace DeviceP2p {
                 attemptRetryable = retryable
                 if (attemptHandle !== undefined && handle !== attemptHandle) return
                 signalFatal = true
+                lastError = formatLoadError(err.message ? `${err.code}: ${err.message}` : err.code, "relay error")
                 if (retryable && boundAt > 0 && Date.now() - boundAt >= BIND_RETRY_MAX_MS) {
                   retryAttempt = 0
                 }
@@ -640,11 +662,14 @@ export namespace DeviceP2p {
             }).pipe(
               Effect.provide(p2pServices),
               Scope.provide(scope),
-              Effect.catchCause((cause) =>
-                Effect.logWarning("blood-p2p listener could not bind; P2P pairing unavailable", { cause }).pipe(
+              Effect.catchCause((cause) => {
+                if (!attemptFatal) {
+                  lastError = formatLoadError(Cause.squash(cause), "failed to bind P2P listener")
+                }
+                return Effect.logWarning("blood-p2p listener could not bind; P2P pairing unavailable", { cause }).pipe(
                   Effect.as(undefined),
-                ),
-              ),
+                )
+              }),
             )
 
             if (!bound) {
@@ -677,26 +702,28 @@ export namespace DeviceP2p {
             handle = bound
             boundAt = Date.now()
             signalFatal = false
+            lastError = undefined
             yield* stopRetryFiber
           })
 
           bindSerialized = bindLock.withPermits(1)(bindIfAllowed)
           ensureBound = bindSerialized
 
-          // Check the `devices` flag before calling `testing.load()` so compiled builds do not extract
-          // the native blood-p2p shared library when `devices` is disabled.
+          // Check the `devices` flag and `device_relays` before calling `testing.load()` so compiled builds
+          // do not extract the native blood-p2p shared library when `devices` or relays are disabled.
           canBind = false
           signalFatal = false
+          lastError = undefined
           const isOn = yield* enabled
           wasEnabled = isOn
           if (isOn) {
-            const initialBinding = yield* Effect.promise(() => testing.load())
-            canBind = initialBinding !== undefined
-            if (canBind) {
-              configuredRelays = yield* relaysConfig
+            configuredRelays = yield* relaysConfig
+            if (effectiveRelays().length > 0) {
+              const initialBinding = yield* loadP2pBinding
+              canBind = initialBinding !== undefined
               // Bind eagerly (in the background so an offline relay never stalls startup) only when this server
               // already has paired P2P workers/clients; otherwise bind lazily on the first pairing code.
-              if (currentRelays().length > 0 && (yield* hasPairedP2pDevices)) {
+              if (canBind && (yield* hasPairedP2pDevices)) {
                 yield* Effect.forkIn(bindSerialized, scope)
               }
             }
@@ -711,16 +738,24 @@ export namespace DeviceP2p {
               configuredRelays = nextRelays
               if (nextEffectiveRelays.length === 0) {
                 yield* cancelRetry
+                canBind = false
+                lastError = undefined
+                if (relaysChanged) signalFatal = false
+                if (handle && relaysChanged) {
+                  yield* handle.updateRelays(nextEffectiveRelays)
+                }
+                return
               }
-              const available = handle !== undefined || (yield* Effect.promise(() => testing.load())) !== undefined
-              canBind = available
               if (relaysChanged) {
                 signalFatal = false
+                lastError = undefined
               }
+              const available = handle !== undefined || (yield* loadP2pBinding) !== undefined
+              canBind = available
               if (handle && relaysChanged) {
                 yield* handle.updateRelays(nextEffectiveRelays)
               }
-              if (!handle && canBind && !signalFatal && nextEffectiveRelays.length > 0 && (yield* hasPairedP2pDevices)) {
+              if (!handle && canBind && !signalFatal && (yield* hasPairedP2pDevices)) {
                 yield* bindSerialized
               }
             })
@@ -836,6 +871,11 @@ export namespace DeviceP2p {
         return Service.of({
           isAvailable: () => !signalFatal && (handle !== undefined || canBind),
           isBound: () => !signalFatal && handle !== undefined,
+          error: () => {
+            if (effectiveRelays().length === 0) return undefined
+            if (!signalFatal && (handle !== undefined || canBind)) return undefined
+            return lastError
+          },
           relays: currentRelays,
           activeConnections: (deviceId) => handle?.activeConnections(deviceId) ?? 0,
           ensureBound: () => recoverAndBind,
