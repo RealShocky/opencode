@@ -123,8 +123,8 @@ pub fn main() fails { std.sys.IoError } {
                     let dir = try { worker_engine.resolve_state_dir(parsed.state)? } catch {
                         _ => { std.sys.Stdio.eprintln("error: cannot resolve state directory"); std.sys.Process.exit(1u8); return () }
                     }
-                    if install_service(dir, resolve_current_exe()) is .Err(msg) {
-                        std.sys.Stdio.eprintln("error: ${msg}")
+                    if install_service(dir, resolve_current_exe()) is .Err(err) {
+                        std.sys.Stdio.eprintln("error: ${service_install_error_message(err)}")
                         std.sys.Process.exit(1u8)
                     }
                 }
@@ -220,9 +220,31 @@ pub fn main() fails { std.sys.IoError } {
                                 worker_engine.clear_refused(dir)
                                 std.sys.Stdio.eprintln("Paired as ${assigned}.")
                                 if install {
-                                    if install_or_reload_service(dir, resolve_current_exe()) is .Err(msg) {
-                                        std.sys.Stdio.eprintln("error: ${msg}")
-                                        std.sys.Process.exit(1u8)
+                                    match install_or_reload_service(dir, resolve_current_exe()) {
+                                        .Ok(_) => (),
+                                        .Err(ServiceInstallError.Unavailable { message }) => {
+                                            std.sys.Stdio.eprintln("Note: could not install login service (${message}).")
+                                            if is_worker_locked(dir) {
+                                                let _ = signal_reload_daemon(dir)
+                                                std.sys.Stdio.eprintln("Pairing succeeded; existing daemon is running in the background (it will not auto-start on reboot; run `opencode-link start` or `opencode-link run` to start it again).")
+                                            } else {
+                                                match start_background(dir, false, DEFAULT_STUN_ADDR) {
+                                                    .Ok(pid) => {
+                                                        std.sys.Stdio.eprintln("Pairing succeeded; started opencode-link in the background (pid ${pid}). It will not auto-start on reboot; run `opencode-link start` or `opencode-link run` to start it again.")
+                                                    }
+                                                    .Err(start_msg) => {
+                                                        std.sys.Stdio.eprintln("error: ${start_msg}")
+                                                        std.sys.Stdio.eprintln("Pairing succeeded and was saved (no need to re-pair). Run `opencode-link start` or `opencode-link run` to start the daemon.")
+                                                        std.sys.Process.exit(1u8)
+                                                    }
+                                                }
+                                            }
+                                        }
+                                        .Err(ServiceInstallError.Failed { message }) => {
+                                            std.sys.Stdio.eprintln("error: ${message}")
+                                            std.sys.Stdio.eprintln("Pairing succeeded and was saved (no need to re-pair). Run `opencode-link install` or `opencode-link run` to start the daemon.")
+                                            std.sys.Process.exit(1u8)
+                                        }
                                     }
                                 } else {
                                     let _ = signal_reload_daemon(dir)
@@ -259,9 +281,7 @@ pub fn main() fails { std.sys.IoError } {
                     }
                     let .Some(lock) = move lock_opt else {
                         std.sys.Stdio.eprintln("error: another opencode-link is already running for ${dir}")
-                        if !running_under_service_manager() {
-                            std.sys.Process.exit(1u8)
-                        }
+                        std.sys.Process.exit(1u8)
                         return ()
                     }
                     let logger = WorkerLogger.open_with_cap(dir, MAX_LOG_BYTES, !stderr_is_worker_log()) catch {
@@ -288,12 +308,13 @@ pub fn main() fails { std.sys.IoError } {
                     let my_pid = std.sys.Process.pid()
                     let pid_wr: Result<(), std.sys.IoError> = try {
                         write_pid_file(dir, my_pid)?
+                        write_version_file(dir, worker_proto.WORKER_VERSION)?
                         .Ok(())
                     } catch {
                         e => .Err(e)
                     }
                     if pid_wr is .Err(_) {
-                        std.sys.Stdio.eprintln("warning: failed to write ${PID_FILE}")
+                        std.sys.Stdio.eprintln("warning: failed to write ${PID_FILE}/${VERSION_FILE}")
                     }
                     let inst_b = std.sys.Random.bytes(8u64) catch {
                         std.os.Errno { .. } => [0u8; 8].to_vec()

@@ -320,11 +320,15 @@ test "address parsing, PID file round-trip, and stdio incremental frame pop" {
         let dir = td.path().clone()
         defer std.r#test.TempDir.close_quiet(move td)
         write_pid_file(dir, 42424u32)?
+        write_version_file(dir, "1.2.3")?
         assert read_pid_file(dir) == .Some(42424u32)
+        assert read_version_file(dir) == .Some("1.2.3")
         remove_pid_file_if_mine(dir, 11111u32)
         assert read_pid_file(dir) == .Some(42424u32)
+        assert read_version_file(dir) == .Some("1.2.3")
         remove_pid_file_if_mine(dir, 42424u32)
         assert read_pid_file(dir) == .None
+        assert read_version_file(dir) == .None
     }
 }
 test "StreamDriver: control framing, 200 KiB bulk-write, ranged bulk-read, and backpressure" {
@@ -597,6 +601,17 @@ test "cli parsing: -- prefixed 22-char base64url token and token redaction" {
 test "service path escaping: systemd ExecStart, launchd XML, and Windows Run" {
     assert systemd_quote_arg("/home/alice/.local/state/opencode-link") == "/home/alice/.local/state/opencode-link"
     assert systemd_quote_arg("/home/a b/100%/$$HOME/\"q\"\\x") == "\"/home/a b/100%%/$$$$HOME/\\\"q\\\"\\\\x\""
+    assert systemd_quote_env("PATH", "/home/a b/100%/$$HOME/\"q\"\\x:/usr/bin") == "\"PATH=/home/a b/100%%/$$HOME/\\\"q\\\"\\\\x:/usr/bin\""
+    assert merge_posix_path("/custom/bin::/usr/bin:/custom/bin", ["/usr/bin", "/opt/homebrew/bin", "/home/a/.bun/bin"]) == "/custom/bin:/usr/bin:/opt/homebrew/bin:/home/a/.bun/bin"
+    assert merge_posix_path("", ["/usr/bin", "/bin"]) == "/usr/bin:/bin"
+    let unit_with_path = render_systemd_unit("/bin/oc", "/state", "/opt/homebrew/bin:/usr/bin")
+    assert unit_with_path.contains("Environment=\"PATH=/opt/homebrew/bin:/usr/bin\"\n")
+    let unit_no_path = render_systemd_unit("/bin/oc", "/state", "")
+    assert !unit_no_path.contains("Environment=")
+    let plist_with_path = render_launchd_plist("/bin/oc", "/state", "/state/worker.log", "/Users/a&b/bin:/usr/bin")
+    assert plist_with_path.contains("<key>PATH</key><string>/Users/a&amp;b/bin:/usr/bin</string>")
+    let plist_no_path = render_launchd_plist("/bin/oc", "/state", "/state/worker.log", "")
+    assert !plist_no_path.contains("<key>PATH</key>")
     assert xml_escape("/Users/a&b/<c>\"d\"'e'") == "/Users/a&amp;b/&lt;c&gt;&quot;d&quot;&apos;e&apos;"
     assert win_quote_arg("C:\\Users\\alice\\opencode-link.exe") == "C:\\Users\\alice\\opencode-link.exe"
     assert win_quote_arg("") == "\"\""
@@ -814,21 +829,25 @@ test "service install: error paths, atomic copy_service_binary, and unchanged re
         assert files_equal_bytes(src_a, dst)
         assert !std.sys.Fs.exists(staged)?
 
-        // Unchanged reload predicate requires all three: installed, running, matching bytes.
-        assert should_reload_instead_of_reinstall(ServiceState { installed: true, running: true }, src_a, dst)
-        assert !should_reload_instead_of_reinstall(ServiceState { installed: false, running: true }, src_a, dst)
-        assert !should_reload_instead_of_reinstall(ServiceState { installed: true, running: false }, src_a, dst)
-        assert !should_reload_instead_of_reinstall(ServiceState { installed: true, running: true }, src_b, dst)
+        // Unchanged reload predicate requires installed, running, matching worker.version, and matching bytes.
+        let cur_ver = Option.Some(worker_proto.WORKER_VERSION)
+        assert should_reload_instead_of_reinstall(ServiceState { installed: true, running: true }, src_a, dst, cur_ver)
+        assert should_reload_instead_of_reinstall(ServiceState { installed: true, running: true }, dst, dst, cur_ver)
+        assert !should_reload_instead_of_reinstall(ServiceState { installed: true, running: true }, dst, dst, .Some("0.0.1-old"))
+        assert !should_reload_instead_of_reinstall(ServiceState { installed: true, running: true }, dst, dst, .None)
+        assert !should_reload_instead_of_reinstall(ServiceState { installed: false, running: true }, src_a, dst, cur_ver)
+        assert !should_reload_instead_of_reinstall(ServiceState { installed: true, running: false }, src_a, dst, cur_ver)
+        assert !should_reload_instead_of_reinstall(ServiceState { installed: true, running: true }, src_b, dst, cur_ver)
 
-        // install_service returns Err on missing binary (before touching any user service file).
+        // install_service returns Err(Failed) on missing binary (before touching any user service file).
         let state1 = std.path.join_in(flavor, base, "state1")
-        assert install_service(state1, missing) is .Err(_)
+        assert install_service(state1, missing) is .Err(ServiceInstallError.Failed { .. })
 
-        // install_service returns Err when <state>/bin cannot be created (blocked by a file).
+        // install_service returns Err(Failed) when <state>/bin cannot be created (blocked by a file).
         let state2 = std.path.join_in(flavor, base, "state2")
         std.sys.Fs.make_dir_all(state2)?
         std.sys.Fs.write(std.path.join_in(flavor, state2, "bin"), std.bytes.of_str("blocker"))?
-        assert install_service(state2, src_a) is .Err(_)
+        assert install_service(state2, src_a) is .Err(ServiceInstallError.Failed { .. })
     }
 }
 

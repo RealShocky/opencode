@@ -480,6 +480,11 @@ function Install-OpenCodeLink {
                 if ($h1 -ne $h2) { $needsServiceUpdate = $true }
             }
         }
+        $verFile = Join-Path $stateDir 'worker.version'
+        if (-not $needsServiceUpdate -and (Test-Path -LiteralPath $verFile -PathType Leaf)) {
+            $runningVer = ([System.IO.File]::ReadAllText($verFile)).Trim()
+            if ($runningVer -cne $specificVersion) { $needsServiceUpdate = $true }
+        }
         if ($needsServiceUpdate) {
             Write-Info 'Updating installed opencode-link service...'
             $global:LASTEXITCODE = 0
