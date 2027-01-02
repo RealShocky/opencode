@@ -31,11 +31,11 @@ describe("formatPairOutput", () => {
     )
   })
 
-  test("device pairing code on loopback-only server shows links, QR with loopback URLs, and pairing code below QR", () => {
+  test("device pairing code on loopback-only server shows links, QR without loopback URLs, and pairing code below QR", () => {
     const code = "ABEiM0RVZneImaq7zN3u_w"
     const urls = ["http://127.0.0.1:4096", "http://[::1]:4096"]
     const out = formatPairOutput({ urls, code, expiresIn: 300, devices: true })
-    const expectedQr = renderUnicodeCompact(JSON.stringify({ code, urls }), { border: 2 })
+    const expectedQr = renderUnicodeCompact(JSON.stringify({ code }), { border: 2 })
       .split("\n")
       .map((line) => "  " + line)
       .join(EOL)
@@ -117,19 +117,24 @@ describe("formatPairOutput", () => {
 
     const custom = ["wss://relay.example.com/ws"]
     const customOut = formatPairOutput({ urls, code, expiresIn: 300, devices: true, relays: custom })
-    expect(customOut).toContain(qr({ code, urls, relays: custom }))
+    expect(customOut).toContain(qr({ code, relays: custom }))
     expect(customOut).not.toBe(withoutRelays)
 
     const multi = ["wss://p2p.anoma.ly/ws", "ws://10.0.0.2:8080/ws"]
     expect(formatPairOutput({ urls, code, expiresIn: 300, devices: true, relays: multi })).toContain(
-      qr({ code, urls, relays: multi }),
+      qr({ code, relays: multi }),
     )
 
-    // When p2pPairing is false, omit relays from QR JSON even if custom relays are configured.
+    // When p2pPairing is false, omit relays and mark p2p: false in QR JSON.
     const remoteUrls = ["https://remote.example"]
     expect(formatPairOutput({ urls: remoteUrls, code, expiresIn: 300, devices: false, relays: custom })).toContain(
-      qr({ code, urls: remoteUrls }),
+      qr({ code, urls: remoteUrls, p2p: false }),
     )
+
+    // Subpaths in --url are normalized to their origin, matching the printed /auth/connect link.
+    const withBase = formatPairOutput({ urls: ["https://remote.example/base"], code, expiresIn: 300, devices: false })
+    expect(withBase).toContain(`  https://remote.example/auth/connect/${code}`)
+    expect(withBase).toContain(qr({ code, urls: ["https://remote.example"], p2p: false }))
   })
 
   test("formatWorkerJoinHint includes --relay for custom relays and --server when p2pPairing is false", () => {

@@ -168,13 +168,15 @@ pub struct Link {
     pub relays: Vec<String>,
     pub code: String,
     pub name: Option<String>,
+    pub p2p: bool,
 }
 
 impl std::fmt::Debug for Link {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Link").field("addresses", &self.urls.len())
             .field("relays", &self.relays.len())
-            .field("code", &"[REDACTED]").field("name", &self.name).finish()
+            .field("code", &"[REDACTED]").field("name", &self.name)
+            .field("p2p", &self.p2p).finish()
     }
 }
 
@@ -208,7 +210,11 @@ pub fn pairing_link(value: &str) -> Option<Link> {
                 seen.iter().map(|u| server_address(u)).collect::<Option<Vec<_>>>()?
             }
         };
-        if !valid_code(code) || (urls.is_empty() && parse_pair_token(code).is_none()) {
+        let p2p = match v.get("p2p") {
+            None | Some(Value::Null) => true,
+            Some(raw) => raw.as_bool()?,
+        };
+        if !valid_code(code) || (urls.is_empty() && (!p2p || parse_pair_token(code).is_none())) {
             return None;
         }
         let mut relays = Vec::new();
@@ -228,10 +234,10 @@ pub fn pairing_link(value: &str) -> Option<Link> {
             None | Some(Value::Null) => None,
             Some(name) => Some(name.as_str()?.to_owned()),
         };
-        return Some(Link { urls, relays, code: code.to_owned(), name });
+        return Some(Link { urls, relays, code: code.to_owned(), name, p2p });
     }
     if let Some(code) = parse_pair_token(trimmed) {
-        return Some(Link { urls: Vec::new(), relays: Vec::new(), code, name: None });
+        return Some(Link { urls: Vec::new(), relays: Vec::new(), code, name: None, p2p: true });
     }
     let without_fragment = trimmed.split_once('#').map_or(trimmed, |(base, _)| base);
     let url = parse(without_fragment)?;
@@ -240,7 +246,7 @@ pub fn pairing_link(value: &str) -> Option<Link> {
         return None;
     }
     let address = [url.scheme, "://", url.authority].concat();
-    Some(Link { urls: vec![address], relays: Vec::new(), code: code.to_owned(), name: None })
+    Some(Link { urls: vec![address], relays: Vec::new(), code: code.to_owned(), name: None, p2p: true })
 }
 
 /// `legacyPairingLink`: servers before one-time links paired with `/connect#<credentials>` or

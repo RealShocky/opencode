@@ -229,13 +229,16 @@ fn links(
                 .map_or_else(|_| format!("{url}/auth/connect/{code}"), String::from)
         })
         .collect();
-    // Prefer reachable non-loopback URLs in the QR code so scanning devices do not dial themselves.
-    // With device pairing (devices flag on), fall back to all URLs including loopback when none are non-loopback.
-    let remote: Vec<&String> = urls
+    // Keep only reachable non-loopback origins in the QR code (matching the printed /auth/connect links)
+    // so scanning devices do not dial themselves or reject subpaths.
+    let qr_urls: Vec<String> = urls
         .iter()
-        .filter(|url| !opencode_api::js::parse_url(url).is_ok_and(|url| is_loopback(url.host_str().unwrap_or(""))))
+        .filter_map(|url| match opencode_api::js::parse_url(url) {
+            Ok(parsed) if is_loopback(parsed.host_str().unwrap_or("")) => None,
+            Ok(parsed) if parsed.origin().is_tuple() => Some(parsed.origin().ascii_serialization()),
+            _ => Some(url.clone()),
+        })
         .collect();
-    let qr_urls: Vec<&String> = if devices && remote.is_empty() { urls.iter().collect() } else { remote };
     let mut lines = vec![
         String::new(),
         format!(
@@ -260,6 +263,9 @@ fn links(
         }
         if devices && let Some(relays) = custom_relays(relays) {
             map.insert("relays".into(), serde_json::json!(relays));
+        }
+        if !devices {
+            map.insert("p2p".into(), serde_json::json!(false));
         }
         let payload = serde_json::Value::Object(map).to_string();
         lines.push(String::new());
@@ -385,6 +391,15 @@ mod tests {
         assert!(links(&[], "abc", 90, false, false, &[]).contains("expire in 2 minutes.\n\n  (no server URLs)\n"));
         let remote = links(&["https://x.example/base".into()], "abc", 600, false, false, &[]);
         assert!(remote.contains("  https://x.example/auth/connect/abc\n\n  ████"));
+        let expected_remote_qr = qr::render_unicode_compact(
+            &serde_json::json!({ "code": "abc", "urls": ["https://x.example"], "p2p": false }).to_string(),
+            2,
+        )
+        .split('\n')
+        .map(|line| format!("  {line}"))
+        .collect::<Vec<_>>()
+        .join("\n");
+        assert!(remote.contains(&expected_remote_qr));
         assert!(!links(&["http://localhost.:4096".into()], "abc", 600, false, false, &[]).contains("████"));
         assert!(links(&["https://127.example.com".into()], "abc", 600, false, false, &[]).contains("████"));
 
@@ -399,14 +414,11 @@ mod tests {
         let code = "ABEiM0RVZneImaq7zN3u_w";
         let loopback =
             links(&["http://127.0.0.1:4096".into(), "http://[::1]:4096".into()], code, 300, true, false, &[]);
-        let expected_loopback_qr = qr::render_unicode_compact(
-            &serde_json::json!({ "code": code, "urls": ["http://127.0.0.1:4096", "http://[::1]:4096"] }).to_string(),
-            2,
-        )
-        .split('\n')
-        .map(|line| format!("  {line}"))
-        .collect::<Vec<_>>()
-        .join("\n");
+        let expected_loopback_qr = qr::render_unicode_compact(&serde_json::json!({ "code": code }).to_string(), 2)
+            .split('\n')
+            .map(|line| format!("  {line}"))
+            .collect::<Vec<_>>()
+            .join("\n");
         assert!(loopback.contains("expire in 5 minutes."));
         assert!(loopback.contains(&expected_loopback_qr));
         assert!(loopback.ends_with(&format!("\n\n  {code}\n\n")));
@@ -439,14 +451,12 @@ mod tests {
         assert_eq!(links(&urls, code, 300, true, false, &[" wss://p2p.anoma.ly/ws/ ".into()]), base);
 
         let custom = vec!["wss://relay.example.com/ws".to_owned()];
-        let expected_qr = qr::render_unicode_compact(
-            &serde_json::json!({ "code": code, "urls": urls, "relays": custom }).to_string(),
-            2,
-        )
-        .split('\n')
-        .map(|line| format!("  {line}"))
-        .collect::<Vec<_>>()
-        .join("\n");
+        let expected_qr =
+            qr::render_unicode_compact(&serde_json::json!({ "code": code, "relays": custom }).to_string(), 2)
+                .split('\n')
+                .map(|line| format!("  {line}"))
+                .collect::<Vec<_>>()
+                .join("\n");
         let out = links(&urls, code, 300, true, false, &custom);
         assert_ne!(out, base);
         assert!(out.contains(&expected_qr));

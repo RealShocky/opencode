@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test"
 import { buildPairView } from "../../../src/component/dialog-pair"
 
 describe("DialogPair.buildPairView", () => {
-  test("detects device pairing via experimental.devices.p2pPairing and uses reachable URLs in QR payload with loopback fallback", () => {
+  test("detects device pairing via experimental.devices.p2pPairing and omits loopback URLs from QR payload", () => {
     const code = "ABEiM0RVZneImaq7zN3u_w"
     const loopback = buildPairView(
       { urls: ["http://127.0.0.1:4096"], experimental: { devices: { p2pPairing: true } } },
@@ -11,7 +11,7 @@ describe("DialogPair.buildPairView", () => {
     expect(loopback.devices).toBe(true)
     expect(loopback.code).toBe(code)
     expect(loopback.links).toEqual([`http://127.0.0.1:4096/auth/connect/${code}`])
-    expect(loopback.qrPayload).toBe(JSON.stringify({ code, urls: ["http://127.0.0.1:4096"] }))
+    expect(loopback.qrPayload).toBe(JSON.stringify({ code }))
 
     const mixed = buildPairView(
       { urls: ["http://127.0.0.1:4096", "http://192.168.1.20:4096"], experimental: { devices: { p2pPairing: true } } },
@@ -31,7 +31,7 @@ describe("DialogPair.buildPairView", () => {
       },
       pairing,
     )
-    expect(def.qrPayload).toBe(JSON.stringify({ code, urls: ["http://127.0.0.1:4096"] }))
+    expect(def.qrPayload).toBe(JSON.stringify({ code }))
 
     const custom = buildPairView(
       {
@@ -40,9 +40,7 @@ describe("DialogPair.buildPairView", () => {
       },
       pairing,
     )
-    expect(custom.qrPayload).toBe(
-      JSON.stringify({ code, urls: ["http://127.0.0.1:4096"], relays: ["wss://relay.example.com/ws"] }),
-    )
+    expect(custom.qrPayload).toBe(JSON.stringify({ code, relays: ["wss://relay.example.com/ws"] }))
   })
 
   test("emits QR payload when urls is empty and p2pPairing is true", () => {
@@ -72,7 +70,7 @@ describe("DialogPair.buildPairView", () => {
       { urls: ["http://127.0.0.1:4096", "http://192.168.1.20:4096"], experimental: { devices: { p2pPairing: false } } },
       { code, expires_in: 300, experimental: { id: "pair_2" } },
     )
-    expect(mixed.qrPayload).toBe(`http://192.168.1.20:4096/auth/connect/${code}`)
+    expect(mixed.qrPayload).toBe(JSON.stringify({ code, urls: ["http://192.168.1.20:4096"], p2p: false }))
   })
 
   test("treats experimental.p2pPublished as authoritative over server.info p2pPairing", () => {
@@ -91,6 +89,6 @@ describe("DialogPair.buildPairView", () => {
     )
     expect(recovered.devices).toBe(true)
     expect(recovered.relayUnavailable).toBe(false)
-    expect(recovered.qrPayload).toBe(JSON.stringify({ code, urls: ["http://127.0.0.1:4096"] }))
+    expect(recovered.qrPayload).toBe(JSON.stringify({ code }))
   })
 })

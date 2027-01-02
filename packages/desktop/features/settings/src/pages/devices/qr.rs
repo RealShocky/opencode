@@ -63,9 +63,9 @@ pub fn build_qr_icon(payload: &str) -> Option<OwnedIcon> {
     Some(OwnedIcon::from_parts(format!("devices-qr-{hash:016x}"), view, body))
 }
 
-pub fn qr_payload(code: &str, urls: &[String], hostname: Option<&str>, relays: &[String]) -> String {
+pub fn qr_payload(code: &str, urls: &[String], hostname: Option<&str>, relays: &[String], p2p: bool) -> String {
     let reachable: Vec<&String> = urls.iter().filter(|u| !is_loopback_url(u)).collect();
-    let chosen: Vec<&str> = if reachable.is_empty() {
+    let chosen: Vec<&str> = if reachable.is_empty() && !p2p {
         urls.iter().map(String::as_str).collect()
     } else {
         reachable.into_iter().map(String::as_str).collect()
@@ -81,14 +81,18 @@ pub fn qr_payload(code: &str, urls: &[String], hostname: Option<&str>, relays: &
     if let Some(name) = hostname.filter(|s| !s.is_empty()) {
         map.insert("name".into(), serde_json::Value::String(name.to_owned()));
     }
-    let custom = custom_relays(relays);
-    if !custom.is_empty() {
-        map.insert(
-            "relays".into(),
-            serde_json::Value::Array(
-                custom.into_iter().map(|s| serde_json::Value::String(s.to_owned())).collect(),
-            ),
-        );
+    if p2p {
+        let custom = custom_relays(relays);
+        if !custom.is_empty() {
+            map.insert(
+                "relays".into(),
+                serde_json::Value::Array(
+                    custom.into_iter().map(|s| serde_json::Value::String(s.to_owned())).collect(),
+                ),
+            );
+        }
+    } else {
+        map.insert("p2p".into(), serde_json::Value::Bool(false));
     }
     serde_json::Value::Object(map).to_string()
 }

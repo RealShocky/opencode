@@ -242,10 +242,10 @@ function render(v, ctrl) {
             const orderedUrls = Array.isArray(d.urls) ? d.urls : d.address ? [d.address] : [];
             const links = Array.isArray(d.links) && d.links.length > 0 ? d.links : d.url ? [d.url] : [];
             const qrTargets = machine.qrUrls(orderedUrls);
-            const qrPayload = {
-                code: d.code,
-                urls: qrTargets.length > 0 ? qrTargets : d.address ? [d.address] : [],
-            };
+            const qrPayload = { code: d.code };
+            if (qrTargets.length > 0) {
+                qrPayload.urls = qrTargets;
+            }
             if (d.hostname) {
                 qrPayload.name = d.hostname;
             }
@@ -390,7 +390,7 @@ function render(v, ctrl) {
                 );
             }
             if (qrTargets.length > 0) {
-                const qr = Qr.Encode(JSON.stringify({ code: d.code, urls: qrTargets }));
+                const qr = Qr.Encode(JSON.stringify({ code: d.code, urls: qrTargets, p2p: false }));
                 body.push(
                     frame({ h: 280, fill: "bg-base", role: "img", label: I18n.T("qr") }, [
                         ui.box({ w: 240, h: 240, fill: ui.hex("#ffffff") }, [
@@ -413,7 +413,7 @@ function render(v, ctrl) {
             }
         } else {
             // Flag-off legacy layout: unchanged.
-            const qr = Qr.Encode(JSON.stringify({ code: d.code, urls: [d.address] }));
+            const qr = Qr.Encode(JSON.stringify({ code: d.code, urls: [d.address], p2p: false }));
             body.push(
                 frame({ fill: "bg-base", role: "img", label: I18n.T("qr") }, [
                     ui.box({ w: 320, h: 320, fill: ui.hex("#ffffff") }, [

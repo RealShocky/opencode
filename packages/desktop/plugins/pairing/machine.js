@@ -105,13 +105,12 @@ machine.orderUrls = function (urls, customAddress) {
     return ordered;
 };
 
-// QR URLs: reachable (non-loopback) URLs when any exist, otherwise loopback URLs.
+// QR URLs: reachable (non-loopback) URLs only, so scanning devices do not dial themselves.
 machine.qrUrls = function (orderedUrls) {
     if (!Array.isArray(orderedUrls) || orderedUrls.length === 0) {
         return [];
     }
-    const reachable = orderedUrls.filter((u) => !machine.isLoopbackUrl(u));
-    return reachable.length > 0 ? reachable : orderedUrls.slice();
+    return orderedUrls.filter((u) => !machine.isLoopbackUrl(u));
 };
 
 machine.isLoopbackOnly = function (orderedUrls) {

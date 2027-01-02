@@ -51,16 +51,18 @@ export function buildPairView(
   const local = server.urls[0] ? new URL(server.urls[0]) : undefined
   if (local) local.hostname = "localhost"
   const links = server.urls.map(link)
-  const remote = server.urls.filter((url) => !isLoopback(new URL(url).hostname))
-  const qrUrls = remote.length > 0 ? remote : server.urls
-  const qrPayload = devices
-    ? JSON.stringify({
-        code: pairing.code,
-        ...(qrUrls.length > 0 ? { urls: qrUrls } : {}),
-        ...(relays ? { relays } : {}),
-      })
-    : remote[0]
-      ? link(remote[0])
+  const remote = server.urls
+    .map((url) => new URL(url))
+    .filter((url) => !isLoopback(url.hostname))
+    .map((url) => url.origin)
+  const qrPayload =
+    devices || remote.length > 0
+      ? JSON.stringify({
+          code: pairing.code,
+          ...(remote.length > 0 ? { urls: remote } : {}),
+          ...(relays ? { relays } : {}),
+          ...(!devices ? { p2p: false } : {}),
+        })
       : undefined
   return {
     code: pairing.code,

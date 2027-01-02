@@ -317,7 +317,7 @@ enum P2pPairOutcome {
 #[cfg(not(target_arch = "wasm32"))]
 async fn try_pair_p2p(attempt: u64, link: &Link) -> P2pPairOutcome {
     use super::machine::{Error, Event, Http};
-    if !is_pair_token(&link.code) {
+    if !link.p2p || !is_pair_token(&link.code) {
         return P2pPairOutcome::FallbackHttp;
     }
     let has_http_urls = !link.urls.is_empty();
@@ -466,6 +466,7 @@ pub(super) async fn pair(
     #[cfg(not(target_arch = "wasm32"))]
     if direct.is_none()
         && let Some(link) = pairing_link(value)
+        && link.p2p
         && is_pair_token(&link.code)
         && !(keep_http_origin && link.urls.iter().any(|u| !is_loopback(u)))
     {
@@ -479,7 +480,7 @@ pub(super) async fn pair(
         // link and never reuse a token redeemed at a different endpoint.
         match last.filter(|(c, p)| c == value && p.url == url) {
             Some((code, paired)) => PairPlan::Reuse(code, paired),
-            None => PairPlan::Redeem(Link { code: value.to_owned(), urls: vec![url], relays: Vec::new(), name: None }),
+            None => PairPlan::Redeem(Link { code: value.to_owned(), urls: vec![url], relays: Vec::new(), name: None, p2p: false }),
         }
     } else {
         match prepare_pair(value, last) {

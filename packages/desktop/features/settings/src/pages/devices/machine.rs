@@ -270,7 +270,8 @@ pub fn step(state: &mut State, event: Event) -> Vec<Effect> {
                     let has_remote_url = issued.urls.iter().any(|u| !is_loopback_url(u));
                     let qr = if p2p_ready || has_remote_url {
                         let qr_relays: &[String] = if p2p_ready { &issued.relays } else { &[] };
-                        let payload = qr_payload(&issued.code, &issued.urls, issued.hostname.as_deref(), qr_relays);
+                        let payload =
+                            qr_payload(&issued.code, &issued.urls, issued.hostname.as_deref(), qr_relays, p2p_ready);
                         build_qr_icon(&payload)
                     } else {
                         None

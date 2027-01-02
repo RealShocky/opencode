@@ -36,16 +36,19 @@ export function formatPairOutput(input: {
   const devices = input.devices === true
   const relays = devices ? customRelays(input.relays) : undefined
   const links = input.urls.map((url) => new URL(`/auth/connect/${input.code}`, url).href)
-  // Prefer reachable non-loopback URLs in the QR code so scanning devices do not dial themselves.
-  // With device pairing (devices flag on), fall back to all URLs including loopback when none are non-loopback.
-  const remote = input.urls.filter((url) => !isLoopback(new URL(url).hostname))
-  const qrUrls = devices ? (remote.length > 0 ? remote : input.urls) : remote
+  // Keep only reachable non-loopback origins in the QR code (matching the printed /auth/connect links)
+  // so scanning devices do not dial themselves or reject subpaths.
+  const qrUrls = input.urls
+    .map((url) => new URL(url))
+    .filter((url) => !isLoopback(url.hostname))
+    .map((url) => url.origin)
   const showQr = devices || qrUrls.length > 0
   const qrPayload = showQr
     ? JSON.stringify({
         code: input.code,
         ...(qrUrls.length > 0 ? { urls: qrUrls } : {}),
         ...(relays ? { relays } : {}),
+        ...(!devices ? { p2p: false } : {}),
       })
     : undefined
   return (
