@@ -816,7 +816,7 @@ export namespace DeviceP2p {
         }) {
           if (currentRelays().length === 0) return false
           if ((!handle || signalFatal) && ensureBound) {
-            if (input.workerOnly || !attachScope) {
+            if (!attachScope) {
               yield* recoverAndBind
               return yield* insertAndPublish(input.id, input.code)
             }
