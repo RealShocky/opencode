@@ -436,6 +436,53 @@ describe("ServerPairing legacy compatibility and Devices token lifecycle", () =>
         expect(settled).toEqual(["inv1:used", "inv2:closed"])
       }),
     ))
+
+  test("replacePendingWorkerName cancels unused pending invites and refuses claimed ones", () =>
+    runWithPairing(
+      Effect.gen(function* () {
+        const pairing = yield* ServerPairing.Service
+        const settled: Array<string> = []
+        const makeKey = () => ({
+          lookupSeed: new Uint8Array(32),
+          lookupIdentity: {
+            sigAlg: 1,
+            publicKey: new Uint8Array(32),
+            peerId: new Uint8Array(32),
+            id: "00",
+            sign: async () => new Uint8Array(64),
+          },
+          lookupPub: new Uint8Array(32),
+          lookupPubHex: "00",
+          lookupId: new Uint8Array(32),
+          lookupIdHex: "00",
+          psk: new Uint8Array(32),
+          wipe: () => {},
+        })
+
+        const gpu1 = yield* pairing.issueToken({ workerName: "gpu" })
+        const other = yield* pairing.issueToken({ workerName: "cpu" })
+        yield* pairing.attachP2p(gpu1.id, {
+          pairId: { slot: 0, gen: 1 },
+          lookupKey: makeKey(),
+          seq: 1,
+          onSettle: (status) => {
+            settled.push(`gpu1:${status}`)
+          },
+        })
+
+        expect(yield* pairing.replacePendingWorkerName("gpu")).toBe(true)
+        expect(yield* pairing.status(gpu1.id)).toEqual({ state: "cancelled" })
+        expect(yield* pairing.status(other.id)).toEqual({ state: "pending" })
+        expect(settled).toEqual(["gpu1:closed"])
+
+        const gpu2 = yield* pairing.issueToken({ workerName: "gpu" })
+        const claimId = yield* pairing.reserveP2p(gpu2.id)
+        expect(claimId).toBeDefined()
+        expect(yield* pairing.replacePendingWorkerName("gpu")).toBe(false)
+        expect(yield* pairing.status(gpu2.id)).toEqual({ state: "pending" })
+        expect(yield* pairing.consumeP2p(gpu2.id, { id: "gpu", name: "gpu", capability: "worker" }, claimId)).toBe(true)
+      }),
+    ))
 })
 
 describe("DeviceStreamTracker", () => {

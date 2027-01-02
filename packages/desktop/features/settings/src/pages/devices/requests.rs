@@ -58,12 +58,6 @@ pub async fn poll_pair_status(srv: &Server, server: ServerKey, id: String) -> Se
     SettingsReply::DevicePairPolled { server, id, outcome }
 }
 
-pub async fn cancel_pair(srv: &Server, id: String) -> SettingsReply {
-    let encoded = percent_encode(&id);
-    drop(srv.write("DELETE", &format!("/api/experimental/pair/{encoded}"), None).await);
-    SettingsReply::DevicePairCancelled
-}
-
 pub async fn remove_device(srv: &Server, server: ServerKey, id: String) -> SettingsReply {
     let encoded = percent_encode(&id);
     let result = srv

@@ -141,7 +141,6 @@ pub enum Event {
     PollTick { now: f64 },
     PairPolled { server: ServerKey, id: String, outcome: PairPollOutcome, now: f64 },
     CopyPairField { field: CopiedField, text: String },
-    CancelPair,
     DismissPair,
     AskRemove { server: ServerKey, device: DeviceInfo },
     CancelRemove,
@@ -156,7 +155,6 @@ pub enum Effect {
     PollPair { server: ServerKey, id: String },
     SchedulePoll { due: f64 },
     CancelPoll,
-    CancelRemotePair { server: ServerKey, id: String },
     DeleteDevice { server: ServerKey, id: String },
     CopyText(String),
 }
@@ -184,11 +182,7 @@ impl State {
     }
 
     fn close_pair(&mut self, effects: &mut Vec<Effect>) {
-        if let Some(server) = self.pair_server.take()
-            && let Some(id) = self.active_pair_id()
-        {
-            effects.push(Effect::CancelRemotePair { server, id });
-        }
+        self.pair_server = None;
         effects.push(Effect::CancelPoll);
         self.pair = PairPhase::Idle;
     }
@@ -200,13 +194,6 @@ impl State {
 
     fn touch(&mut self) {
         self.rev = self.rev.wrapping_add(1);
-    }
-
-    fn active_pair_id(&self) -> Option<String> {
-        match &self.pair {
-            PairPhase::PairCode(data) => data.id.as_ref().filter(|s| !s.is_empty()).cloned(),
-            _ => None,
-        }
     }
 }
 
@@ -257,11 +244,6 @@ pub fn step(state: &mut State, event: Event) -> Vec<Effect> {
         }
         Event::PairSettled { server, seq, result, now } => {
             if state.pair_server.as_ref() != Some(&server) || !matches!(state.pair, PairPhase::RequestingPair { seq: g } if g == seq) {
-                if let Ok(issued) = result
-                    && let Some(id) = issued.id.filter(|s| !s.is_empty())
-                {
-                    effects.push(Effect::CancelRemotePair { server, id });
-                }
                 return effects;
             }
             match result {
@@ -363,7 +345,7 @@ pub fn step(state: &mut State, event: Event) -> Vec<Effect> {
                 state.touch();
             }
         }
-        Event::CancelPair | Event::DismissPair => {
+        Event::DismissPair => {
             state.close_pair(&mut effects);
             state.touch();
         }

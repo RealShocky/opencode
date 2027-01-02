@@ -326,8 +326,6 @@ import type {
   ExperimentalPairCreateOutput,
   ExperimentalPairJoinInput,
   ExperimentalPairJoinOutput,
-  ExperimentalPairCancelInput,
-  ExperimentalPairCancelOutput,
   ExperimentalPairStatusInput,
   ExperimentalPairStatusOutput,
   ExperimentalDeviceFileTicketInput,
@@ -1792,17 +1790,6 @@ export function make(options: ClientOptions) {
             },
             requestOptions,
           ).then((value) => value.data),
-        cancel: (input: ExperimentalPairCancelInput, requestOptions?: RequestOptions) =>
-          request<ExperimentalPairCancelOutput>(
-            {
-              method: "DELETE",
-              path: `/api/experimental/pair/${encodeURIComponent(input.id)}`,
-              successStatus: 204,
-              declaredStatuses: [400, 401, 403, 404],
-              empty: true,
-            },
-            requestOptions,
-          ),
         status: (input: ExperimentalPairStatusInput, requestOptions?: RequestOptions) =>
           request<{ readonly data: ExperimentalPairStatusOutput }>(
             {

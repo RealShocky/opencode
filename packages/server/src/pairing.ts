@@ -148,8 +148,11 @@ export interface Interface {
    * status (clearing its device summary) when writing `TokenResp` fails after commit.
    */
   readonly rollbackP2p: (id: string, reason?: CloseReason) => Effect.Effect<boolean>
-  /** Whether an active (pending or claimed) invitation already reserves `workerName`. */
-  readonly hasActiveWorkerName: (workerName: string) => Effect.Effect<boolean>
+  /**
+   * Cancels any unused `pending` invitations reserving `workerName` so a new invite can replace them.
+   * Returns `false` without cancelling anything if an invitation for `workerName` is actively `claimed`.
+   */
+  readonly replacePendingWorkerName: (workerName: string) => Effect.Effect<boolean>
   /** Cancels every active invitation (e.g. live `experimental.server.pair: deny` policy flip). */
   readonly cancelAll: (reason?: CloseReason) => Effect.Effect<number>
   /** Returns current or retained terminal status for an invitation id. */
@@ -441,14 +444,23 @@ export const layer = Layer.sync(Service, () => {
       }
       return false
     }),
-    hasActiveWorkerName: Effect.fn("ServerPairing.hasActiveWorkerName")(function* (workerName) {
+    replacePendingWorkerName: Effect.fn("ServerPairing.replacePendingWorkerName")(function* (workerName) {
       const now = yield* Clock.currentTimeMillis
       yield* prune(now)
 
       for (const inv of invitations.values()) {
-        if (isActive(inv) && inv.workerName === workerName) return true
+        if (inv.state === "claimed" && inv.workerName === workerName) return false
       }
-      return false
+      const hooks: Array<Effect.Effect<void>> = []
+      for (const inv of invitations.values()) {
+        if (inv.state === "pending" && inv.workerName === workerName) {
+          hooks.push(settle(inv, "cancelled", now))
+        }
+      }
+      for (const hook of hooks) {
+        yield* hook
+      }
+      return true
     }),
     cancelAll: Effect.fn("ServerPairing.cancelAll")(function* (reason = "policy") {
       const now = yield* Clock.currentTimeMillis

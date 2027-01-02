@@ -183,17 +183,6 @@ export const DeviceEndpoints = [
       transform: (operation) => ({ ...operation, "x-websocket": true, tags: ["experimental"] }),
     }),
   ),
-  HttpApiEndpoint.delete("pair.cancel", "/api/experimental/pair/:id", {
-    params: { id: Schema.String },
-    success: HttpApiSchema.NoContent,
-    error: [ForbiddenError, PairingNotFoundError],
-  }).annotateMerge(
-    pairAnnotations(
-      "cancel",
-      "Cancel a pending pairing code",
-      "Cancel an active pairing invitation by its opaque id and mark its rendezvous record closed.",
-    ),
-  ),
   HttpApiEndpoint.get("pair.status", "/api/experimental/pair/:id", {
     params: { id: Schema.String },
     success: Schema.Struct({ data: Device.PairStatus }),

@@ -16598,68 +16598,6 @@
       }
     },
     "/api/experimental/pair/{id}": {
-      "delete": {
-        "tags": ["experimental"],
-        "operationId": "experimental.pair.cancel",
-        "parameters": [
-          {
-            "name": "id",
-            "in": "path",
-            "schema": {
-              "type": "string"
-            },
-            "required": true
-          }
-        ],
-        "security": [],
-        "responses": {
-          "204": {
-            "description": "<No Content>"
-          },
-          "400": {
-            "description": "InvalidRequestError",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/InvalidRequestErrorEncoded"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "UnauthorizedError",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/UnauthorizedErrorEncoded"
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "ForbiddenError",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ForbiddenErrorEncoded"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "PairingNotFoundError",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/PairingNotFoundErrorEncoded"
-                }
-              }
-            }
-          }
-        },
-        "description": "Cancel an active pairing invitation by its opaque id and mark its rendezvous record closed. Behind the devices flag. Experimental: may change without compatibility guarantees.",
-        "summary": "Cancel a pending pairing code"
-      },
       "get": {
         "tags": ["experimental"],
         "operationId": "experimental.pair.status",

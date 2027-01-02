@@ -174,21 +174,6 @@ fn collect_pub_keys<'a>(
     keys
 }
 
-fn encode_path_segment(raw: &str) -> String {
-    const HEX: &[u8; 16] = b"0123456789ABCDEF";
-    let mut out = String::with_capacity(raw.len());
-    for b in raw.bytes() {
-        if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'~') {
-            out.push(b as char);
-        } else {
-            out.push('%');
-            out.push(HEX[(b >> 4) as usize] as char);
-            out.push(HEX[(b & 0x0f) as usize] as char);
-        }
-    }
-    out
-}
-
 fn run_worker_cmd(worker_bin: &Path, args: &[&str], timeout: Duration) -> Result<(), String> {
     let sub = args.first().copied().unwrap_or("");
     let mut cmd = Command::new(worker_bin);
@@ -257,11 +242,6 @@ fn run_worker_cmd(worker_bin: &Path, args: &[&str], timeout: Duration) -> Result
     }
 }
 
-fn cancel_pair(server: &Server, id: &str) {
-    let path = format!("/api/experimental/pair/{}", encode_path_segment(id));
-    let _ = opencode_kit::async_task::block_on_fast(server.write("DELETE", &path, None));
-}
-
 fn run_enable(server: Server, server_pub_hex: Option<String>) -> Result<EnableOutcome, String> {
     let Some(worker_bin) = find_worker_binary() else {
         return Ok(EnableOutcome::Skipped);
@@ -304,27 +284,18 @@ fn run_enable(server: Server, server_pub_hex: Option<String>) -> Result<EnableOu
     };
 
     let data = resp.get("data").unwrap_or(&resp);
-    let pair_id = data
-        .get("id")
-        .and_then(Value::as_str)
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(str::to_owned);
     let Some(code) = data
         .get("code")
         .and_then(Value::as_str)
         .map(str::trim)
         .filter(|s| !s.is_empty())
     else {
-        if let Some(id) = pair_id.as_deref() {
-            cancel_pair(&server, id);
-        }
         return Err("server response missing data.code".to_owned());
     };
 
     // 3. Join via `opencode-link join --install` so the worker registers as its own row and
     //    survives a reboot. If the server could not publish the code to the relay, fall back to a
-    //    direct `--server <url>` join for HTTP(S) servers or cancel the code cleanly.
+    //    direct `--server <url>` join for HTTP(S) servers or return an error and let the code expire.
     let direct_server = if data.get("p2pPublished").and_then(Value::as_bool) == Some(false) {
         let is_http = server
             .base
@@ -333,9 +304,6 @@ fn run_enable(server: Server, server_pub_hex: Option<String>) -> Result<EnableOu
             .is_some_and(|(s, _)| s.eq_ignore_ascii_case("http") || s.eq_ignore_ascii_case("https"));
         let addr = if is_http { opencode_runtime::pairing::server_address(&server.base) } else { None };
         let Some(addr) = addr else {
-            if let Some(id) = pair_id.as_deref() {
-                cancel_pair(&server, id);
-            }
             return Err("server could not publish pairing code to the P2P relay".to_owned());
         };
         Some(addr)
@@ -353,12 +321,7 @@ fn run_enable(server: Server, server_pub_hex: Option<String>) -> Result<EnableOu
     args.push("--");
     args.push(code);
 
-    if let Err(err) = run_worker_cmd(&worker_bin, &args, JOIN_TIMEOUT) {
-        if let Some(id) = pair_id.as_deref() {
-            cancel_pair(&server, id);
-        }
-        return Err(err);
-    }
+    run_worker_cmd(&worker_bin, &args, JOIN_TIMEOUT)?;
 
     let server_pub = decode_server_pub_hex(data.get("serverPub").and_then(Value::as_str))
         .or_else(|| parse_p2p_url(&server.base).map(|b| opencode_p2p::hex_encode(&b)))

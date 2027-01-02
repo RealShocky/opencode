@@ -349,7 +349,7 @@ describe("Devices Phase 1 real Effect server integration", () => {
   )
 
   it.live(
-    "2. GET /api/experimental/pair/:id shows pending -> paired (with device summary) and DELETE transitions to cancelled",
+    "2. GET /api/experimental/pair/:id shows pending -> paired (with device summary) and DELETE is not exposed",
     () =>
       Effect.gen(function* () {
         const srv = yield* bootRealEffectServer({ devicesFlag: true })
@@ -390,7 +390,8 @@ describe("Devices Phase 1 real Effect server integration", () => {
         expect(pairedBody.data.device?.name).toBe("Tablet")
         expect(pairedBody.data.device?.capability).toBe("client")
 
-        // Second invitation: pending -> cancelled via DELETE.
+        // Second invitation: DELETE is no longer exposed and leaves the code pending;
+        // internal cancellation still transitions it to cancelled and blocks redemption.
         const pair2Res = yield* srv.req("/api/pair", {
           method: "POST",
           headers: { authorization: PASSWORD_AUTH },
@@ -405,7 +406,17 @@ describe("Devices Phase 1 real Effect server integration", () => {
           method: "DELETE",
           headers: { authorization: PASSWORD_AUTH },
         })
-        expect(cancelRes.status).toBe(204)
+        expect(cancelRes.status).toBe(404)
+
+        const stillPendingRes = yield* srv.req(`/api/experimental/pair/${pair2Id}`, {
+          headers: { authorization: PASSWORD_AUTH },
+        })
+        expect(stillPendingRes.status).toBe(200)
+        expect(yield* Effect.promise(() => stillPendingRes.json())).toEqual({
+          data: { id: pair2Id, status: "pending" },
+        })
+
+        expect(yield* srv.pairing.cancel(pair2Id, "cancelled")).toBe(true)
 
         const cancelledRes = yield* srv.req(`/api/experimental/pair/${pair2Id}`, {
           headers: { authorization: PASSWORD_AUTH },
@@ -536,14 +547,20 @@ describe("Devices Phase 1 real Effect server integration", () => {
           data: { id: string; p2pPublished?: boolean }
         }
         expect(failPubBody.data.p2pPublished).toBe(false)
-        const cancelFailPub = yield* srv.req(`/api/experimental/pair/${failPubBody.data.id}`, {
-          method: "DELETE",
-          headers: { authorization: PASSWORD_AUTH },
-        })
-        expect(cancelFailPub.status).toBe(204)
         failPublish = false
 
-        // Issue a pre-named worker-only code.
+        // Re-issuing a pre-named worker-only code supersedes the unused pending invitation.
+        const firstRes = yield* srv.req("/api/experimental/pair", {
+          method: "POST",
+          headers: { authorization: PASSWORD_AUTH, "content-type": "application/json" },
+          body: JSON.stringify({ name: "gpu-box", workerOnly: true }),
+        })
+        expect(firstRes.status).toBe(200)
+        const first = (yield* Effect.promise(() => firstRes.json())) as {
+          data: { id: string; code: string; expires: number }
+        }
+        expect(yield* srv.pairing.status(failPubBody.data.id)).toEqual({ state: "cancelled" })
+
         const before = Date.now()
         const addRes = yield* srv.req("/api/experimental/pair", {
           method: "POST",
@@ -552,17 +569,11 @@ describe("Devices Phase 1 real Effect server integration", () => {
         })
         const after = Date.now()
         expect(addRes.status).toBe(200)
-
-        // Duplicate name while a pending invitation reserves it is rejected with 409.
-        const dupRes = yield* srv.req("/api/experimental/pair", {
-          method: "POST",
-          headers: { authorization: PASSWORD_AUTH, "content-type": "application/json" },
-          body: JSON.stringify({ name: "gpu-box", workerOnly: true }),
-        })
-        expect(dupRes.status).toBe(409)
         const added = (yield* Effect.promise(() => addRes.json())) as {
           data: { id: string; code: string; expires: number }
         }
+        expect(added.data.id).not.toBe(first.data.id)
+        expect(yield* srv.pairing.status(first.data.id)).toEqual({ state: "cancelled" })
         expect(added.data.id).toMatch(/^pair_/)
         expect(added.data.code).toMatch(/^[A-Za-z0-9_-]{21}[AQgw]$/)
         expect(Number.isInteger(added.data.expires)).toBe(true)
@@ -584,6 +595,16 @@ describe("Devices Phase 1 real Effect server integration", () => {
         expect(yield* Effect.promise(() => workerStatus.json())).toEqual({
           data: { id: added.data.id, status: "pending" },
         })
+
+        // Once claimed mid-handshake, a duplicate name is rejected with 409.
+        const claimId = yield* srv.pairing.reserveP2p(added.data.id)
+        expect(claimId).toBeDefined()
+        const claimedDupRes = yield* srv.req("/api/experimental/pair", {
+          method: "POST",
+          headers: { authorization: PASSWORD_AUTH, "content-type": "application/json" },
+          body: JSON.stringify({ name: "gpu-box", workerOnly: true }),
+        })
+        expect(claimedDupRes.status).toBe(409)
 
         // The normal code is still active and redeemable.
         const redeemNormal = yield* srv.req(`/auth/connect/${normal.code}`, {

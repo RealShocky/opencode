@@ -1152,9 +1152,9 @@ export const makeDevice = Effect.gen(function* () {
             resource: payload.name,
           })
         }
-        if (yield* pairing.hasActiveWorkerName(payload.name)) {
+        if (!(yield* pairing.replacePendingWorkerName(payload.name))) {
           return yield* new ConflictError({
-            message: `Device ${JSON.stringify(payload.name)} already has a pending pairing invitation.`,
+            message: `Device ${JSON.stringify(payload.name)} is currently pairing.`,
             resource: payload.name,
           })
         }
@@ -1294,16 +1294,6 @@ export const makeDevice = Effect.gen(function* () {
           relays: [...p2p.relays()],
         },
       }
-    }),
-
-
-    pairCancel: Effect.fn("DeviceHandler.pairCancel")(function* (id: string) {
-      yield* requireEnabled
-      const cancelled = yield* pairing.cancel(id, "cancelled")
-      if (!cancelled) {
-        return yield* new PairingNotFoundError({ id, message: `No pending pairing invitation ${JSON.stringify(id)}.` })
-      }
-      return HttpApiSchema.NoContent.make()
     }),
 
     pairStatus: Effect.fn("DeviceHandler.pairStatus")(function* (id: string) {

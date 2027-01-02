@@ -136,7 +136,6 @@ pub enum SettingsRequest {
     LoadDevices { server: ServerKey, seq: u64 },
     PairDevice { server: ServerKey, seq: u64 },
     PollDevicePair { server: ServerKey, id: String },
-    CancelDevicePair { server: ServerKey, id: String },
     RemoveDevice { server: ServerKey, id: String },
 }
 
@@ -268,7 +267,6 @@ pub enum SettingsReply {
     DevicesLoaded { server: ServerKey, seq: u64, outcome: devices::wire::DevicesLoadOutcome },
     DevicePairIssued { server: ServerKey, seq: u64, result: Result<devices::wire::PairIssued, String> },
     DevicePairPolled { server: ServerKey, id: String, outcome: devices::wire::PairPollOutcome },
-    DevicePairCancelled,
     DeviceRemoved { server: ServerKey, device_id: String, result: Result<(), String> },
 }
 
@@ -516,7 +514,6 @@ pub async fn execute_request(srv: &Server, request: SettingsRequest) -> Settings
         SettingsRequest::LoadDevices { server, seq } => devices::requests::load_devices(srv, server, seq).await,
         SettingsRequest::PairDevice { server, seq } => devices::requests::pair_device(srv, server, seq).await,
         SettingsRequest::PollDevicePair { server, id } => devices::requests::poll_pair_status(srv, server, id).await,
-        SettingsRequest::CancelDevicePair { server: _, id } => devices::requests::cancel_pair(srv, id).await,
         SettingsRequest::RemoveDevice { server, id } => devices::requests::remove_device(srv, server, id).await,
     }
 }
@@ -776,7 +773,6 @@ pub fn apply_reply(host: &mut dyn SettingsHost, reply: SettingsReply, tx: &mut T
         SettingsReply::DevicePairPolled { server, id, outcome } => {
             devices::on_pair_poll_reply(host, server, id, outcome, tx);
         }
-        SettingsReply::DevicePairCancelled => {}
         SettingsReply::DeviceRemoved { server, device_id, result } => {
             tx.instant();
             devices::on_remove_reply(host, server, device_id, result);

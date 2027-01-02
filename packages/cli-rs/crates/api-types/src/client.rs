@@ -2134,13 +2134,6 @@ pub fn experimental_pair_join(input: &ExperimentalPairJoinInput) -> Call<Experim
     call
 }
 
-/// `DELETE /api/experimental/pair/:id` (`pair.cancel`)
-pub fn experimental_pair_cancel(input: &ExperimentalPairCancelInput) -> Call<()> {
-    let mut call = Call::new("DELETE", String::new(), Reply::Empty, 204, &[400, 401, 403, 404]);
-    call.path = format!("/api/experimental/pair/{}", call.param(&input.id));
-    call
-}
-
 /// `GET /api/experimental/pair/:id` (`pair.status`)
 pub fn experimental_pair_status(input: &ExperimentalPairStatusInput) -> Call<ExperimentalPairStatusOutput> {
     let mut call = Call::new("GET", String::new(), Reply::Data, 200, &[400, 401, 403, 404]);
@@ -3758,9 +3751,6 @@ pub fn probe(name: &str, input: &serde_json::Value) -> Option<Result<Call<serde_
             })
             .cast())
         })()),
-        "experimental.pair.cancel" => {
-            Some((|| Ok(experimental_pair_cancel(&ExperimentalPairCancelInput { id: field(input, "id")? }).cast()))())
-        }
         "experimental.pair.status" => {
             Some((|| Ok(experimental_pair_status(&ExperimentalPairStatusInput { id: field(input, "id")? }).cast()))())
         }

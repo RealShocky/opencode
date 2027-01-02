@@ -190,12 +190,6 @@ fn run_effect(host: &mut dyn SettingsHost, effect: Effect) {
                 request: SettingsRequest::PollDevicePair { server, id },
             });
         }
-        Effect::CancelRemotePair { server, id } => {
-            host.spawn_job(SettingsJob::ForServer {
-                server: server.clone(),
-                request: SettingsRequest::CancelDevicePair { server, id },
-            });
-        }
         Effect::DeleteDevice { server, id } => {
             host.spawn_job(SettingsJob::ForServer {
                 server: server.clone(),

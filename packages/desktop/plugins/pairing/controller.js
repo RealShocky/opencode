@@ -396,16 +396,6 @@ function create(deps) {
         });
     }
 
-    function cancelPairRemote(id) {
-        if (typeof id !== "string" || id.length === 0) {
-            return;
-        }
-        const encoded = typeof Server.EncodeUri === "function" ? Server.EncodeUri(id) : encodeURIComponent(id);
-        task.spawn(async () => {
-            await serverRequest("DELETE", `local:/api/experimental/pair/${encoded}`, { timeout: 5 });
-        });
-    }
-
     function pollPairStatus() {
         if (!state || !state.devices || pairPollInFlight) {
             return;
@@ -693,8 +683,6 @@ function create(deps) {
             Dialog.Open("pair");
         } else if (t === "store-address") {
             addressStore.Set({ url: effect.address ?? null });
-        } else if (t === "cancel-pair") {
-            cancelPairRemote(effect.id);
         } else if (t === "devices.refresh") {
             refreshDevices();
         } else if (t === "wait") {
@@ -1115,9 +1103,6 @@ function create(deps) {
             return getDialog().render(v, ctrl);
         },
         dispose() {
-            if (state && state.devices && state.dialog.status === "ready" && state.dialog.id) {
-                cancelPairRemote(state.dialog.id);
-            }
             checkGen += 1;
             devicesReqGen += 1;
             flagReqGen += 1;

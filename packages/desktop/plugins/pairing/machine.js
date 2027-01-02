@@ -1,8 +1,8 @@
 // The pairing page (Desktop's `machine.ts`): the remote access setting, the Pair a device
 // dialog, and the display sleep setting. When the `devices` flag is off, Pair a device turns
 // remote access on automatically (legacy behavior). When `devices` is on, Pair a device never
-// auto-enables remote access: it mirrors the CLI layout (ordered URLs, QR, pairing code), cancels
-// superseded or closed pairing invitations, and transitions cleanly on `paired` or `guess_limit`
+// auto-enables remote access: it mirrors the CLI layout (ordered URLs, QR, pairing code), and
+// transitions cleanly on `paired` or `guess_limit`
 // without auto-regenerating burned codes. `issued` is the last attempt handed out; each request
 // and timer carries its attempt, and a stale one changes nothing.
 
@@ -164,12 +164,6 @@ function abortDialog(s, out) {
     }
 }
 
-function cancelActivePair(s, out) {
-    const d = s.dialog;
-    if (s.devices && d.status === "ready" && typeof d.id === "string" && d.id.length > 0) {
-        out.push({ type: "cancel-pair", id: d.id });
-    }
-}
 
 function toDialog(s, out, d) {
     const cur = s.dialog;
@@ -293,13 +287,11 @@ function settle(s, out) {
     }
     // Codes and URLs come from the local server.
     if (!s.server) {
-        cancelActivePair(s, out);
         return toDialog(s, out, { status: "unavailable" });
     }
     // Changing remote access restarts the local background service and drops its in-memory
     // pairing codes, so never show or mint a code while a change is in flight.
     if (isServiceChanging(s)) {
-        cancelActivePair(s, out);
         return waitForChange(s, out);
     }
     // With the `devices` flag on, pairing never auto-enables remote access or waits for a tunnel.
@@ -367,21 +359,17 @@ function invalidateDialog(s, out, delayed, staleRetries, nextPid) {
         return settle(s, out);
     }
     if (!s.server) {
-        cancelActivePair(s, out);
         return toDialog(s, out, { status: "unavailable" });
     }
     if (isServiceChanging(s)) {
-        cancelActivePair(s, out);
         return waitForChange(s, out);
     }
     const stale = staleRetries ?? 0;
     if (stale >= machine.STALE_CODE_RETRIES) {
         s.recheckRemote = false;
-        cancelActivePair(s, out);
         return toDialog(s, out, { status: "code-error", address: s.address ?? addressOf(s), message: null, statusCode: 0 });
     }
     if (s.devices) {
-        cancelActivePair(s, out);
         if (nextPid != null) {
             return fetchCode(s, out, s.address ?? "", nextPid, false, stale);
         }
@@ -421,9 +409,6 @@ machine.remaining = remaining;
 function refresh(s) {
     const d = s.dialog;
     const out = [];
-    if (s.devices && d.status === "ready" && typeof d.id === "string" && d.id.length > 0) {
-        out.push({ type: "cancel-pair", id: d.id });
-    }
     const attempt = nextAttempt(s);
     d.refreshing = attempt;
     out.push({
@@ -668,7 +653,6 @@ machine.step = function (s, e) {
     } else if (t === "dialog.closed") {
         s.recheckRemote = false;
         const out = [];
-        cancelActivePair(s, out);
         return toDialog(s, out, { status: "closed" });
     } else if (t === "address.saved") {
         if (d.status === "closed") {
@@ -680,7 +664,6 @@ machine.step = function (s, e) {
             return [];
         }
         const out = [];
-        cancelActivePair(s, out);
         abortDialog(s, out);
         out.push({ type: "store-address", address: next });
         s.address = next;

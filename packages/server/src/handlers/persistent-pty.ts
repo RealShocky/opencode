@@ -103,7 +103,6 @@ export const PersistentPtyHandler = HttpApiBuilder.group(Api, "server.experiment
       .handle("pair.create", (ctx) => device.pairCreate(ctx.payload))
       .handle("pair.join", (ctx) => deviceDirect.pairJoin(ctx.payload))
       .handleRaw("device.direct", (ctx) => deviceDirect.connect(ctx.request))
-      .handle("pair.cancel", (ctx) => device.pairCancel(ctx.params.id))
       .handle("pair.status", (ctx) => device.pairStatus(ctx.params.id))
       .handle("device.file.ticket", (ctx) => device.fileTicket(ctx.query.path, ctx.request))
       .handleRaw("device.file.read", (ctx) => device.fileRead(ctx.query.path, ctx.request, ctx.query.ticket))

@@ -5717,10 +5717,6 @@ export type ExperimentalPairJoinInput = {
 
 export type ExperimentalPairJoinOutput = { data: DevicePairJoinResult }["data"]
 
-export type ExperimentalPairCancelInput = { readonly id: string }
-
-export type ExperimentalPairCancelOutput = void
-
 export type ExperimentalPairStatusInput = { readonly id: string }
 
 export type ExperimentalPairStatusOutput = { data: DevicePairStatus }["data"]

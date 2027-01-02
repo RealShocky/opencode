@@ -5358,9 +5358,6 @@ declare module "opencode:plugin" {
         }
       }
       pair: {
-        cancel: (input: {
-          id: string
-        }) => Promise<void>
         create: (input?: {
           name?: string
           workerOnly?: boolean

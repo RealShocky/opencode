@@ -212,7 +212,6 @@ impl Client {
     endpoint!(" `PUT /api/experimental/device/self/key` (`device.self.key`)", experimental_device_self_key, experimental_device_self_key_call, data, ExperimentalDeviceSelfKeyOutput, input: ExperimentalDeviceSelfKeyInput);
     endpoint!(" `POST /api/experimental/pair` (`pair.create`)", experimental_pair_create, experimental_pair_create_call, data, ExperimentalPairCreateOutput, input: ExperimentalPairCreateInput);
     endpoint!(" `POST /api/experimental/pair/join` (`pair.join`)", experimental_pair_join, experimental_pair_join_call, data, ExperimentalPairJoinOutput, input: ExperimentalPairJoinInput);
-    endpoint!(" `DELETE /api/experimental/pair/:id` (`pair.cancel`)", experimental_pair_cancel, experimental_pair_cancel_call, empty, (), input: ExperimentalPairCancelInput);
     endpoint!(" `GET /api/experimental/pair/:id` (`pair.status`)", experimental_pair_status, experimental_pair_status_call, data, ExperimentalPairStatusOutput, input: ExperimentalPairStatusInput);
     endpoint!(" `POST /api/experimental/device/file/ticket` (`device.file.ticket`)", experimental_device_file_ticket, experimental_device_file_ticket_call, data, ExperimentalDeviceFileTicketOutput, input: ExperimentalDeviceFileTicketInput);
     endpoint!(" `GET /api/experimental/device/file/read` (`device.file.read`)", experimental_device_file_read, experimental_device_file_read_call, binary, bytes::Bytes, input: ExperimentalDeviceFileReadInput);

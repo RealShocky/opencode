@@ -320,8 +320,6 @@ import type {
   ExperimentalPairCreateOutput,
   ExperimentalPairJoinInput,
   ExperimentalPairJoinOutput,
-  ExperimentalPairCancelInput,
-  ExperimentalPairCancelOutput,
   ExperimentalPairStatusInput,
   ExperimentalPairStatusOutput,
   ExperimentalDeviceFileTicketInput,
@@ -2119,12 +2117,6 @@ const EndpointExperimentalPairJoin = (raw: RawClient["server.experimental"]) => 
     ),
   )
 
-const EndpointExperimentalPairCancel =
-  (raw: RawClient["server.experimental"]) => (input: ExperimentalPairCancelInput) =>
-    preserveEffect<ExperimentalPairCancelOutput>()(
-      raw["pair.cancel"]({ params: { id: input["id"] } }).pipe(Effect.mapError(mapClientError)),
-    )
-
 const EndpointExperimentalPairStatus =
   (raw: RawClient["server.experimental"]) => (input: ExperimentalPairStatusInput) =>
     preserveEffect<ExperimentalPairStatusOutput>()(
@@ -2359,7 +2351,6 @@ const adaptGroupExperimental = (raw: RawClient["server.experimental"]) => ({
   pair: {
     create: EndpointExperimentalPairCreate(raw),
     join: EndpointExperimentalPairJoin(raw),
-    cancel: EndpointExperimentalPairCancel(raw),
     status: EndpointExperimentalPairStatus(raw),
   },
   job: { list: EndpointExperimentalJobList(raw), cancel: EndpointExperimentalJobCancel(raw) },
