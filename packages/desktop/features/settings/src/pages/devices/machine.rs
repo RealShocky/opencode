@@ -8,7 +8,7 @@ use opencode_kit::servers::ServerKey;
 use rune::OwnedIcon;
 
 use super::qr::{build_qr_icon, custom_relays, is_loopback_url, qr_payload};
-use super::wire::{DeviceInfo, DevicesLoadOutcome, PairIssued, PairPollOutcome};
+use super::wire::{DeviceInfo, DevicesLoadOutcome, PairIssued, PairP2p, PairPollOutcome};
 
 pub const PAIR_POLL_INTERVAL_SECS: f64 = 2.0;
 
@@ -64,14 +64,31 @@ pub struct PairCodeData {
     pub id: Option<String>,
     pub code: String,
     pub version: Option<String>,
+    pub p2p: PairP2p,
+    pub direct_link: Option<String>,
     pub join_target: Option<JoinTarget>,
     pub qr: Option<OwnedIcon>,
     pub copied: Option<CopiedField>,
     pub poll: PollState,
 }
 
+fn is_http_url(url: &str) -> bool {
+    url.trim()
+        .split_once("://")
+        .is_some_and(|(s, _)| s.eq_ignore_ascii_case("http") || s.eq_ignore_ascii_case("https"))
+}
+
+fn resolve_direct_link(issued: &PairIssued) -> Option<String> {
+    let base = issued
+        .urls
+        .iter()
+        .find(|u| is_http_url(u) && !is_loopback_url(u))
+        .or_else(|| issued.urls.iter().find(|u| is_http_url(u)))?;
+    Some(format!("{}/auth/connect/{}", base.trim().trim_end_matches('/'), issued.code))
+}
+
 fn resolve_join_target(issued: &PairIssued) -> Option<JoinTarget> {
-    if issued.p2p_pairing && !issued.relays.is_empty() {
+    if issued.p2p == PairP2p::Ready && !issued.relays.is_empty() {
         return custom_relays(&issued.relays)
             .into_iter()
             .find_map(opencode_runtime::pairing::relay_url)
@@ -80,12 +97,7 @@ fn resolve_join_target(issued: &PairIssued) -> Option<JoinTarget> {
     issued
         .urls
         .iter()
-        .filter(|u| {
-            u.trim()
-                .split_once("://")
-                .is_some_and(|(s, _)| s.eq_ignore_ascii_case("http") || s.eq_ignore_ascii_case("https"))
-                && !is_loopback_url(u)
-        })
+        .filter(|u| is_http_url(u) && !is_loopback_url(u))
         .find_map(|u| opencode_runtime::pairing::server_address(u))
         .map(JoinTarget::Server)
 }
@@ -254,9 +266,16 @@ pub fn step(state: &mut State, event: Event) -> Vec<Effect> {
             }
             match result {
                 Ok(issued) => {
-                    let qr_relays: &[String] = if issued.p2p_pairing { &issued.relays } else { &[] };
-                    let payload = qr_payload(&issued.code, &issued.urls, issued.hostname.as_deref(), qr_relays);
-                    let qr = build_qr_icon(&payload);
+                    let p2p_ready = issued.p2p == PairP2p::Ready;
+                    let has_remote_url = issued.urls.iter().any(|u| !is_loopback_url(u));
+                    let qr = if p2p_ready || has_remote_url {
+                        let qr_relays: &[String] = if p2p_ready { &issued.relays } else { &[] };
+                        let payload = qr_payload(&issued.code, &issued.urls, issued.hostname.as_deref(), qr_relays);
+                        build_qr_icon(&payload)
+                    } else {
+                        None
+                    };
+                    let direct_link = resolve_direct_link(&issued);
                     let join_target = resolve_join_target(&issued);
                     let has_id = issued.id.as_ref().is_some_and(|s| !s.is_empty());
                     let poll = if has_id {
@@ -270,6 +289,8 @@ pub fn step(state: &mut State, event: Event) -> Vec<Effect> {
                         id: issued.id,
                         code: issued.code,
                         version: issued.version,
+                        p2p: issued.p2p,
+                        direct_link,
                         join_target,
                         qr,
                         copied: None,

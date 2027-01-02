@@ -21,6 +21,8 @@ use crate::prompt;
 
 const NOT_ENABLED: &str = "Remote access was not enabled. Run `opencode link` to pair without it.";
 const DEFAULT_RELAY_URL: &str = "wss://p2p.anoma.ly/ws";
+const RELAY_UNAVAILABLE_NOTE: &str = "Could not reach the P2P relay. Use a direct link to connect.";
+const WORKER_RELAY_UNAVAILABLE_NOTE: &str = "Could not reach the P2P relay. Connect directly with --server instead.";
 
 pub const REMOTE_WARNING: &str = "This will expose your OpenCode server to the internet.\nTraffic is end-to-end encrypted, and access is limited to paired devices and your server password.\nTo pair without enabling remote access, run `opencode link` without the --remote flag.";
 
@@ -133,17 +135,27 @@ fn valid_remote_server_url(raw: &str) -> Option<&str> {
     Some(trimmed)
 }
 
-pub(super) fn worker_join_hint(code: &str, info: &ServerInfo) -> Option<String> {
+pub(super) fn worker_join_hint(code: &str, info: &ServerInfo, p2p_published: Option<bool>) -> Option<String> {
     let devices = info.experimental.as_ref().and_then(|exp| exp.devices.as_ref());
-    match devices.and_then(|d| d.p2p_pairing) {
+    let p2p_pairing = devices.and_then(|d| d.p2p_pairing);
+    match p2p_published.or(p2p_pairing) {
         Some(true) => {
             let relays = devices.and_then(|d| d.relays.as_deref()).and_then(custom_relays)?;
             let relay = relays.into_iter().find_map(valid_relay_url)?;
             Some(format!("opencode-link join --relay {} -- {}", shell_quote(relay), shell_quote(code)))
         }
         Some(false) => {
-            let server = info.urls.iter().find_map(|u| valid_remote_server_url(u))?;
-            Some(format!("opencode-link join --server {} -- {}", shell_quote(server), shell_quote(code)))
+            let cmd =
+                info.urls.iter().find_map(|u| valid_remote_server_url(u)).map(|server| {
+                    format!("opencode-link join --server {} -- {}", shell_quote(server), shell_quote(code))
+                });
+            if p2p_pairing == Some(true) && p2p_published == Some(false) {
+                return Some(match cmd {
+                    Some(cmd) => format!("{WORKER_RELAY_UNAVAILABLE_NOTE}\n{cmd}"),
+                    None => WORKER_RELAY_UNAVAILABLE_NOTE.to_owned(),
+                });
+            }
+            cmd
         }
         None => None,
     }
@@ -162,9 +174,12 @@ async fn server_target(client: &Client, url: Option<&str>) -> error::Result<(Vec
 
 async fn pair_server(context: &Context, args: &PairArgs) -> error::Result<()> {
     let connected = connect(context).await?;
-    let (urls, devices, relays) = server_target(&connected.client, args.url.as_deref()).await?;
+    let (urls, advertised, relays) = server_target(&connected.client, args.url.as_deref()).await?;
     let pairing = connected.client.server_pair().await?;
-    print(&links(&urls, &pairing.code, pairing.expires_in, devices, &relays))
+    let published = pairing.experimental.as_ref().and_then(|exp| exp.p2p_published);
+    let devices = published.unwrap_or(advertised);
+    let relay_unavailable = advertised && published == Some(false);
+    print(&links(&urls, &pairing.code, pairing.expires_in, devices, relay_unavailable, &relays))
 }
 
 async fn pair(local: &Local, args: &PairArgs) -> error::Result<()> {
@@ -175,7 +190,7 @@ async fn pair(local: &Local, args: &PairArgs) -> error::Result<()> {
     if args.remote {
         local.assert_remote_allowed(Some(&client)).await?;
     }
-    let (urls, devices, relays) = match args.remote {
+    let (urls, advertised, relays) = match args.remote {
         true => {
             let (url, devices, relays) = remote_target(local, &client).await?;
             (vec![url], devices, relays)
@@ -183,7 +198,10 @@ async fn pair(local: &Local, args: &PairArgs) -> error::Result<()> {
         false => server_target(&client, args.url.as_deref()).await?,
     };
     let pairing = client.server_pair().await?;
-    print(&links(&urls, &pairing.code, pairing.expires_in, devices, &relays))?;
+    let published = pairing.experimental.as_ref().and_then(|exp| exp.p2p_published);
+    let devices = published.unwrap_or(advertised);
+    let relay_unavailable = advertised && published == Some(false);
+    print(&links(&urls, &pairing.code, pairing.expires_in, devices, relay_unavailable, &relays))?;
     if devices || args.remote || args.url.is_some() {
         return Ok(());
     }
@@ -194,7 +212,14 @@ async fn pair(local: &Local, args: &PairArgs) -> error::Result<()> {
 }
 
 /// The links, QR code, and (for device pairing invitations) the pairing code below the QR, as TS prints them to stdout.
-fn links(urls: &[String], code: &str, expires_in: i64, devices: bool, relays: &[String]) -> String {
+fn links(
+    urls: &[String],
+    code: &str,
+    expires_in: i64,
+    devices: bool,
+    relay_unavailable: bool,
+    relays: &[String],
+) -> String {
     let links: Vec<String> = urls
         .iter()
         .map(|url| {
@@ -217,8 +242,12 @@ fn links(urls: &[String], code: &str, expires_in: i64, devices: bool, relays: &[
             "  Open a link to connect. Links work once and expire in {} minutes.",
             js_round(expires_in as f64 / 60.0)
         ),
-        String::new(),
     ];
+    if relay_unavailable {
+        lines.push(String::new());
+        lines.push(format!("  {RELAY_UNAVAILABLE_NOTE}"));
+    }
+    lines.push(String::new());
     if links.is_empty() {
         lines.push("  (no server URLs)".into());
     }
@@ -344,26 +373,32 @@ mod tests {
 
     #[test]
     fn links_follow_the_server_urls() {
-        let text = links(&["http://127.0.0.1:4096".into(), "http://[::1]:4096/".into()], "abc", 600, false, &[]);
+        let text = links(&["http://127.0.0.1:4096".into(), "http://[::1]:4096/".into()], "abc", 600, false, false, &[]);
         assert_eq!(
             text,
             "\n  Open a link to connect. Links work once and expire in 10 minutes.\n\n  http://127.0.0.1:4096/auth/connect/abc\n  http://[::1]:4096/auth/connect/abc\n\n"
         );
         // Legacy 22-char base64url codes (no invitation id) stay in legacy mode.
-        let legacy_token = links(&["http://127.0.0.1:4096".into()], "ABEiM0RVZneImaq7zN3u_w", 300, false, &[]);
+        let legacy_token = links(&["http://127.0.0.1:4096".into()], "ABEiM0RVZneImaq7zN3u_w", 300, false, false, &[]);
         assert!(!legacy_token.contains("████"));
         assert!(!legacy_token.ends_with("\n\n  ABEiM0RVZneImaq7zN3u_w\n\n"));
-        assert!(links(&[], "abc", 90, false, &[]).contains("expire in 2 minutes.\n\n  (no server URLs)\n"));
-        let remote = links(&["https://x.example/base".into()], "abc", 600, false, &[]);
+        assert!(links(&[], "abc", 90, false, false, &[]).contains("expire in 2 minutes.\n\n  (no server URLs)\n"));
+        let remote = links(&["https://x.example/base".into()], "abc", 600, false, false, &[]);
         assert!(remote.contains("  https://x.example/auth/connect/abc\n\n  ████"));
-        assert!(!links(&["http://localhost.:4096".into()], "abc", 600, false, &[]).contains("████"));
-        assert!(links(&["https://127.example.com".into()], "abc", 600, false, &[]).contains("████"));
+        assert!(!links(&["http://localhost.:4096".into()], "abc", 600, false, false, &[]).contains("████"));
+        assert!(links(&["https://127.example.com".into()], "abc", 600, false, false, &[]).contains("████"));
+
+        let offline = links(&["http://127.0.0.1:4096".into()], "ABEiM0RVZneImaq7zN3u_w", 300, false, true, &[]);
+        assert!(offline.contains(RELAY_UNAVAILABLE_NOTE));
+        assert!(!offline.contains("████"));
+        assert!(!offline.ends_with("\n\n  ABEiM0RVZneImaq7zN3u_w\n\n"));
     }
 
     #[test]
     fn device_links_always_include_qr_and_code() {
         let code = "ABEiM0RVZneImaq7zN3u_w";
-        let loopback = links(&["http://127.0.0.1:4096".into(), "http://[::1]:4096".into()], code, 300, true, &[]);
+        let loopback =
+            links(&["http://127.0.0.1:4096".into(), "http://[::1]:4096".into()], code, 300, true, false, &[]);
         let expected_loopback_qr = qr::render_unicode_compact(
             &serde_json::json!({ "code": code, "urls": ["http://127.0.0.1:4096", "http://[::1]:4096"] }).to_string(),
             2,
@@ -376,7 +411,8 @@ mod tests {
         assert!(loopback.contains(&expected_loopback_qr));
         assert!(loopback.ends_with(&format!("\n\n  {code}\n\n")));
 
-        let mixed = links(&["http://127.0.0.1:4096".into(), "http://192.168.1.20:4096".into()], code, 300, true, &[]);
+        let mixed =
+            links(&["http://127.0.0.1:4096".into(), "http://192.168.1.20:4096".into()], code, 300, true, false, &[]);
         let expected_remote_qr = qr::render_unicode_compact(
             &serde_json::json!({ "code": code, "urls": ["http://192.168.1.20:4096"] }).to_string(),
             2,
@@ -390,7 +426,7 @@ mod tests {
         assert!(mixed.contains(&expected_remote_qr));
         assert!(mixed.ends_with(&format!("\n\n  {code}\n\n")));
 
-        let flagged = links(&["http://127.0.0.1:4096".into()], "CUSTOM", 300, true, &[]);
+        let flagged = links(&["http://127.0.0.1:4096".into()], "CUSTOM", 300, true, false, &[]);
         assert!(flagged.contains("████") && flagged.ends_with("\n\n  CUSTOM\n\n"));
     }
 
@@ -398,9 +434,9 @@ mod tests {
     fn qr_omits_default_relay_and_includes_custom_relays() {
         let code = "ABEiM0RVZneImaq7zN3u_w";
         let urls = vec!["http://127.0.0.1:4096".to_owned()];
-        let base = links(&urls, code, 300, true, &[]);
-        assert_eq!(links(&urls, code, 300, true, &["wss://p2p.anoma.ly/ws".into()]), base);
-        assert_eq!(links(&urls, code, 300, true, &[" wss://p2p.anoma.ly/ws/ ".into()]), base);
+        let base = links(&urls, code, 300, true, false, &[]);
+        assert_eq!(links(&urls, code, 300, true, false, &["wss://p2p.anoma.ly/ws".into()]), base);
+        assert_eq!(links(&urls, code, 300, true, false, &[" wss://p2p.anoma.ly/ws/ ".into()]), base);
 
         let custom = vec!["wss://relay.example.com/ws".to_owned()];
         let expected_qr = qr::render_unicode_compact(
@@ -411,19 +447,22 @@ mod tests {
         .map(|line| format!("  {line}"))
         .collect::<Vec<_>>()
         .join("\n");
-        let out = links(&urls, code, 300, true, &custom);
+        let out = links(&urls, code, 300, true, false, &custom);
         assert_ne!(out, base);
         assert!(out.contains(&expected_qr));
 
         let remote_urls = vec!["https://remote.example".to_owned()];
-        assert_eq!(links(&remote_urls, code, 300, false, &custom), links(&remote_urls, code, 300, false, &[]));
+        assert_eq!(
+            links(&remote_urls, code, 300, false, false, &custom),
+            links(&remote_urls, code, 300, false, false, &[])
+        );
 
         let empty_qr = qr::render_unicode_compact(&serde_json::json!({ "code": code }).to_string(), 2)
             .split('\n')
             .map(|line| format!("  {line}"))
             .collect::<Vec<_>>()
             .join("\n");
-        assert!(links(&[], code, 300, true, &[]).contains(&empty_qr));
+        assert!(links(&[], code, 300, true, false, &[]).contains(&empty_qr));
 
         let relay_info: ServerInfo = serde_json::from_value(serde_json::json!({
             "version": "1", "pid": 1, "urls": ["https://remote.example"], "paths": { "tmp": "/tmp" },
@@ -431,8 +470,14 @@ mod tests {
         }))
         .unwrap();
         assert_eq!(
-            worker_join_hint(code, &relay_info).as_deref(),
+            worker_join_hint(code, &relay_info, None).as_deref(),
             Some("opencode-link join --relay 'wss://relay.example.com/ws' -- ABEiM0RVZneImaq7zN3u_w")
+        );
+        assert_eq!(
+            worker_join_hint(code, &relay_info, Some(false)).as_deref(),
+            Some(
+                "Could not reach the P2P relay. Connect directly with --server instead.\nopencode-link join --server 'https://remote.example' -- ABEiM0RVZneImaq7zN3u_w"
+            )
         );
         let server_info: ServerInfo = serde_json::from_value(serde_json::json!({
             "version": "1", "pid": 1, "urls": ["http://127.0.0.1:4096", "https://remote.example/"], "paths": { "tmp": "/tmp" },
@@ -440,8 +485,12 @@ mod tests {
         }))
         .unwrap();
         assert_eq!(
-            worker_join_hint(code, &server_info).as_deref(),
+            worker_join_hint(code, &server_info, None).as_deref(),
             Some("opencode-link join --server 'https://remote.example' -- ABEiM0RVZneImaq7zN3u_w")
+        );
+        assert_eq!(
+            worker_join_hint(code, &server_info, Some(true)).as_deref(),
+            Some("opencode-link join --relay 'wss://relay.example.com/ws' -- ABEiM0RVZneImaq7zN3u_w")
         );
     }
 
@@ -467,7 +516,7 @@ mod tests {
         let url = "https://Bücher.example";
         assert!(matches!(opencode_api::js::parse_url(url), Err(opencode_api::js::UrlError::NonAsciiHost(_))));
         assert!(
-            links(&[url.into()], "abc", 600, false, &[])
+            links(&[url.into()], "abc", 600, false, false, &[])
                 .contains("  https://Bücher.example/auth/connect/abc\n\n  ████")
         );
         assert_eq!(ssh_hint(url), None);

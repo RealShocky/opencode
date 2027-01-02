@@ -39,10 +39,13 @@ export function buildPairView(
   pairing: {
     readonly code: string
     readonly expires_in: number
-    readonly experimental?: { readonly id?: string }
+    readonly experimental?: { readonly id?: string; readonly p2pPublished?: boolean }
   },
 ) {
-  const devices = server.experimental?.devices?.p2pPairing === true
+  const p2pPairing = server.experimental?.devices?.p2pPairing === true
+  const p2pPublished = pairing.experimental?.p2pPublished
+  const devices = p2pPublished ?? p2pPairing
+  const relayUnavailable = p2pPairing && p2pPublished === false
   const relays = devices ? customRelays(server.experimental?.devices?.relays) : undefined
   const link = (url: string) => new URL(`/auth/connect/${pairing.code}`, url).href
   const local = server.urls[0] ? new URL(server.urls[0]) : undefined
@@ -62,6 +65,7 @@ export function buildPairView(
   return {
     code: pairing.code,
     devices,
+    relayUnavailable,
     links,
     qrPayload,
     localhost: local ? link(local.href) : undefined,
@@ -98,6 +102,11 @@ export function DialogPair() {
           <text fg={theme.text.muted} wrapMode="word">
             Open a link to connect. Links work once and expire in {value.minutes} minutes.
           </text>
+          <Show when={value.relayUnavailable}>
+            <text fg={theme.text.feedback.warning.base} wrapMode="word">
+              Could not reach the P2P relay. Use a direct link to connect.
+            </text>
+          </Show>
           <Show when={!value.devices && value.localhost}>
             {(url) => (
               <box>

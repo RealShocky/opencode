@@ -24,6 +24,7 @@
   "copyLink": "Copy link",
   "words.copy": "Copy",
   "loopback.note": "To pair a phone or browser from another device, turn on Remote access",
+  "relay.unavailable": "Could not reach the P2P relay. Use a direct link to connect.",
   "paired.title": "Paired: {{name}}",
   "paired.another": "Pair another",
   "paired.done": "Done",

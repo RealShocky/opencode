@@ -74,4 +74,23 @@ describe("DialogPair.buildPairView", () => {
     )
     expect(mixed.qrPayload).toBe(`http://192.168.1.20:4096/auth/connect/${code}`)
   })
+
+  test("treats experimental.p2pPublished as authoritative over server.info p2pPairing", () => {
+    const code = "ABEiM0RVZneImaq7zN3u_w"
+    const offline = buildPairView(
+      { urls: ["http://127.0.0.1:4096"], experimental: { devices: { p2pPairing: true } } },
+      { code, expires_in: 300, experimental: { id: "pair_1", p2pPublished: false } },
+    )
+    expect(offline.devices).toBe(false)
+    expect(offline.relayUnavailable).toBe(true)
+    expect(offline.qrPayload).toBeUndefined()
+
+    const recovered = buildPairView(
+      { urls: ["http://127.0.0.1:4096"], experimental: { devices: { p2pPairing: false } } },
+      { code, expires_in: 300, experimental: { id: "pair_2", p2pPublished: true } },
+    )
+    expect(recovered.devices).toBe(true)
+    expect(recovered.relayUnavailable).toBe(false)
+    expect(recovered.qrPayload).toBe(JSON.stringify({ code, urls: ["http://127.0.0.1:4096"] }))
+  })
 })

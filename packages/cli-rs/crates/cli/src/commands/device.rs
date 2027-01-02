@@ -29,7 +29,7 @@ pub fn add(context: &Context, name: &str) -> error::Result<()> {
         let added = connected.client.experimental_pair_create(&input).await?;
         print(&format!("{}\n", added.code))?;
         if let Ok(info) = connected.client.server_info().await
-            && let Some(hint) = super::pair::worker_join_hint(&added.code, &info)
+            && let Some(hint) = super::pair::worker_join_hint(&added.code, &info, added.p2p_published)
         {
             eprintln!("{hint}");
         }

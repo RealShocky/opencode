@@ -49,6 +49,7 @@ pub struct Pairing {
     pub minutes: i64,
     pub loopback: bool,
     pub devices: bool,
+    pub relay_unavailable: bool,
 }
 
 const DEFAULT_RELAY_URL: &str = "wss://p2p.anoma.ly/ws";
@@ -70,7 +71,10 @@ fn is_loopback(hostname: &str) -> bool {
 
 pub fn pairing(server: &ServerInfo, pairing: &PairingCode) -> Pairing {
     let devices_info = server.experimental.as_ref().and_then(|exp| exp.devices.as_ref());
-    let devices = devices_info.and_then(|d| d.p2p_pairing) == Some(true);
+    let p2p_pairing = devices_info.and_then(|d| d.p2p_pairing) == Some(true);
+    let p2p_published = pairing.experimental.as_ref().and_then(|exp| exp.p2p_published);
+    let devices = p2p_published.unwrap_or(p2p_pairing);
+    let relay_unavailable = p2p_pairing && p2p_published == Some(false);
     let relays = if devices { devices_info.and_then(|d| d.relays.as_deref()).and_then(custom_relays) } else { None };
     let link = |base: &url::Url| {
         opencode_api::js::join_url(base, &format!("/auth/connect/{}", pairing.code))
@@ -112,6 +116,7 @@ pub fn pairing(server: &ServerInfo, pairing: &PairingCode) -> Pairing {
         minutes: (pairing.expires_in as f64 / 60.0).round() as i64,
         loopback: urls.iter().any(|url| matches!(url.host_str(), Some("localhost" | "127.0.0.1" | "[::1]"))),
         devices,
+        relay_unavailable,
     }
 }
 
@@ -174,6 +179,13 @@ fn content(cx: &DialogCx, value: &Pairing) -> View {
             .fg(theme.text.muted)
             .wrap(WrapMode::Word),
     );
+    if value.relay_unavailable {
+        side.add(
+            &Text::new(app, "Could not reach the P2P relay. Use a direct link to connect.")
+                .fg(theme.text.feedback.warning.base)
+                .wrap(WrapMode::Word),
+        );
+    }
     if !value.devices
         && let Some(url) = &value.localhost
     {
@@ -332,5 +344,26 @@ mod tests {
                 .to_string()
             )
         );
+
+        let unpublished = serde_json::from_value(serde_json::json!({
+            "experimental": { "id": "pair_2", "p2pPublished": false },
+            "code": "ABEiM0RVZneImaq7zN3u_w",
+            "expires_in": 300,
+        }))
+        .unwrap();
+        let offline = pairing(&loopback_only, &unpublished);
+        assert!(!offline.devices);
+        assert!(offline.relay_unavailable);
+        assert_eq!(offline.qr_payload, None);
+
+        let published = serde_json::from_value(serde_json::json!({
+            "experimental": { "id": "pair_3", "p2pPublished": true },
+            "code": "ABEiM0RVZneImaq7zN3u_w",
+            "expires_in": 300,
+        }))
+        .unwrap();
+        let recovered = pairing(&no_p2p, &published);
+        assert!(recovered.devices);
+        assert!(!recovered.relay_unavailable);
     }
 }

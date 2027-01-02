@@ -323,9 +323,30 @@ fn run_enable(server: Server, server_pub_hex: Option<String>) -> Result<EnableOu
     };
 
     // 3. Join via `opencode-link join --install` so the worker registers as its own row and
-    //    survives a reboot.
+    //    survives a reboot. If the server could not publish the code to the relay, fall back to a
+    //    direct `--server <url>` join for HTTP(S) servers or cancel the code cleanly.
+    let direct_server = if data.get("p2pPublished").and_then(Value::as_bool) == Some(false) {
+        let is_http = server
+            .base
+            .trim()
+            .split_once("://")
+            .is_some_and(|(s, _)| s.eq_ignore_ascii_case("http") || s.eq_ignore_ascii_case("https"));
+        let addr = if is_http { opencode_runtime::pairing::server_address(&server.base) } else { None };
+        let Some(addr) = addr else {
+            if let Some(id) = pair_id.as_deref() {
+                cancel_pair(&server, id);
+            }
+            return Err("server could not publish pairing code to the P2P relay".to_owned());
+        };
+        Some(addr)
+    } else {
+        None
+    };
     let mut args = vec!["join", "--install"];
-    if first_relay != opencode_p2p::DEFAULT_RELAY_URL {
+    if let Some(ref url) = direct_server {
+        args.push("--server");
+        args.push(url);
+    } else if first_relay != opencode_p2p::DEFAULT_RELAY_URL {
         args.push("--relay");
         args.push(&first_relay);
     }

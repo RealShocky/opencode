@@ -820,6 +820,7 @@ machine.step = function (s, e) {
                 status: "ready",
                 id: typeof e.id === "string" && e.id.length > 0 ? e.id : null,
                 p2p: e.p2p === true,
+                relayUnavailable: e.relayUnavailable === true,
                 address: primary,
                 urls: orderedUrls,
                 relays: Array.isArray(e.relays) ? e.relays : [],

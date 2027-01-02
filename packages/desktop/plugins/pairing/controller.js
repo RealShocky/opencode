@@ -849,6 +849,12 @@ function create(deps) {
                         infoAfter.experimental.devices &&
                         infoAfter.experimental.devices.p2pPairing === true
                 );
+                const p2pPublished =
+                    pairing.experimental && typeof pairing.experimental.p2pPublished === "boolean"
+                        ? pairing.experimental.p2pPublished
+                        : undefined;
+                const p2p = p2pPublished !== undefined ? p2pPublished : p2pPairing;
+                const relayUnavailable = p2pPairing && p2pPublished === false;
                 const relays =
                     infoAfter.experimental &&
                     infoAfter.experimental.devices &&
@@ -859,7 +865,8 @@ function create(deps) {
                     type: "code.loaded",
                     attempt,
                     id: pairingId,
-                    p2p: p2pPairing,
+                    p2p,
+                    relayUnavailable,
                     code: pairing.code,
                     urls: Array.isArray(infoAfter.urls) ? infoAfter.urls : [],
                     relays,

@@ -12,6 +12,7 @@ use rune_kit::ButtonVariant;
 use rune_theme_opencode::icons as ic;
 
 use super::machine::{CopiedField, Event, JoinTarget, PairCodeData, PairPhase};
+use super::wire::PairP2p;
 use crate::host::SettingsHost;
 
 const MONO_FIELD: TextStyle = TextStyle::new(13.0, 440.0).lh(20.0).mono();
@@ -248,6 +249,64 @@ fn code_body(p: &Pal, wire: Wire, data: &PairCodeData, width: f32) -> El {
         .child(text(t!("rune.settings.devices.pair.modalTitle")).role("heading").level(2).font(BODY_MED).color(p.text))
         .child(spacer())
         .child(close_button(p, wire));
+    if data.p2p == PairP2p::RelayUnavailable {
+        let note = row()
+            .key("device-pair-relay-note")
+            .role("status")
+            .w_full()
+            .px(16.0)
+            .py(12.0)
+            .gap(8.0)
+            .items_start()
+            .fill(p.v2.warning.bg)
+            .child(icon(&ic::WARNING, 16.0).color(p.warning).shrink_by(0.0).mt(2.0).a11y_hidden())
+            .child(
+                text(t!("rune.settings.devices.pair.relayUnavailable"))
+                    .font(BODY)
+                    .color(p.text)
+                    .wrap()
+                    .grow(1.0)
+                    .shrink()
+                    .min_w(0.0),
+            );
+        let mut out = col().w_full().child(header).child(divider(p).fill(p.border)).child(note);
+        if let Some(link) = &data.direct_link {
+            let link_row = row()
+                .w_full()
+                .gap(6.0)
+                .center_y()
+                .child(
+                    text(link.clone())
+                        .key("device-pair-direct-link")
+                        .font(MONO_CMD)
+                        .color(p.text)
+                        .wrap_anywhere()
+                        .shrink()
+                        .min_w(0.0)
+                        .dir(rune::Direction::Ltr),
+                )
+                .child(copy_icon(p, wire, data, CopiedField::Code, link.clone()));
+            let hint = if matches!(data.join_target, Some(JoinTarget::Server(_))) {
+                t!("rune.settings.devices.pair.urlLabel")
+            } else {
+                t!("rune.settings.devices.pair.relayLoopbackHint")
+            };
+            let direct = col()
+                .key("device-pair-direct")
+                .w_full()
+                .px(16.0)
+                .py(15.0)
+                .gap(8.0)
+                .child(text(hint).font(BODY).color(p.muted).wrap())
+                .child(link_row)
+                .children(data.qr.as_ref().map(|qr| qr_tile(qr, side)));
+            out = out.child(divider(p)).child(direct);
+        }
+        if matches!(data.join_target, Some(JoinTarget::Server(_))) {
+            out = out.child(divider(p)).child(headless);
+        }
+        return out;
+    }
     col()
         .w_full()
         .child(header)

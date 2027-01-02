@@ -22,11 +22,15 @@ function customRelays(relays?: ReadonlyArray<string>) {
   return cleaned
 }
 
+const RELAY_UNAVAILABLE_NOTE = "Could not reach the P2P relay. Use a direct link to connect."
+const WORKER_RELAY_UNAVAILABLE_NOTE = "Could not reach the P2P relay. Connect directly with --server instead."
+
 export function formatPairOutput(input: {
   readonly urls: ReadonlyArray<string>
   readonly code: string
   readonly expiresIn: number
   readonly devices?: boolean
+  readonly relayUnavailable?: boolean
   readonly relays?: ReadonlyArray<string>
 }) {
   const devices = input.devices === true
@@ -48,6 +52,7 @@ export function formatPairOutput(input: {
     [
       "",
       `  Open a link to connect. Links work once and expire in ${Math.round(input.expiresIn / 60)} minutes.`,
+      ...(input.relayUnavailable ? ["", `  ${RELAY_UNAVAILABLE_NOTE}`] : []),
       "",
       ...(links.length ? links.map((link) => `  ${link}`) : ["  (no server URLs)"]),
       ...(qrPayload
@@ -101,16 +106,22 @@ export function formatWorkerJoinHint(
       readonly devices?: { readonly p2pPairing?: boolean; readonly relays?: ReadonlyArray<string> }
     }
   },
+  p2pPublished?: boolean,
 ) {
   const p2pPairing = info.experimental?.devices?.p2pPairing
-  if (p2pPairing === true) {
+  const ready = p2pPublished ?? p2pPairing
+  if (ready === true) {
     const relay = customRelays(info.experimental?.devices?.relays)?.map(validRelayUrl).find(Boolean)
     if (relay) return `opencode-link join --relay ${shellQuote(relay)} -- ${shellQuote(code)}`
     return undefined
   }
-  if (p2pPairing === false) {
+  if (ready === false) {
     const server = info.urls.map(validRemoteServerUrl).find(Boolean)
-    if (server) return `opencode-link join --server ${shellQuote(server)} -- ${shellQuote(code)}`
+    const cmd = server ? `opencode-link join --server ${shellQuote(server)} -- ${shellQuote(code)}` : undefined
+    if (p2pPairing === true && p2pPublished === false) {
+      return cmd ? [WORKER_RELAY_UNAVAILABLE_NOTE, cmd].join(EOL) : WORKER_RELAY_UNAVAILABLE_NOTE
+    }
+    return cmd
   }
   return undefined
 }
@@ -124,7 +135,7 @@ const addWorker = Effect.fn("cli.link.add")(function* (name: string) {
   // Print only the pairing code to stdout, suitable for pasting or scripting into `opencode-link join`.
   process.stdout.write(invited.code + EOL)
   const info = yield* Effect.tryPromise((signal) => client.info({ signal })).pipe(Effect.option)
-  const hint = Option.isSome(info) ? formatWorkerJoinHint(invited.code, info.value) : undefined
+  const hint = Option.isSome(info) ? formatWorkerJoinHint(invited.code, info.value, invited.p2pPublished) : undefined
   if (hint) process.stderr.write(hint + EOL)
 })
 
@@ -150,12 +161,15 @@ export default Runtime.handler(
       const info = yield* Effect.tryPromise({ try: () => client.server.info(), catch: (cause) => cause })
       const urls = Option.isSome(input.url) ? [input.url.value] : info.urls
       const pairing = yield* Effect.tryPromise({ try: () => client.server.pair(), catch: (cause) => cause })
+      const p2pPairing = info.experimental?.devices?.p2pPairing === true
+      const p2pPublished = pairing.experimental?.p2pPublished
       process.stdout.write(
         formatPairOutput({
           urls,
           code: pairing.code,
           expiresIn: pairing.expires_in,
-          devices: info.experimental?.devices?.p2pPairing === true,
+          devices: p2pPublished ?? p2pPairing,
+          relayUnavailable: p2pPairing && p2pPublished === false,
           relays: info.experimental?.devices?.relays,
         }),
       )
@@ -180,17 +194,20 @@ export default Runtime.handler(
     if (input.remote) yield* ServiceConfig.assertRemoteAllowed(client)
     const target = yield* pairingTarget(client, input)
     const pairing = yield* Effect.tryPromise({ try: () => client.server.pair(), catch: (cause) => cause })
+    const p2pPublished = pairing.experimental?.p2pPublished
+    const devices = p2pPublished ?? target.devices
     process.stdout.write(
       formatPairOutput({
         urls: target.urls,
         code: pairing.code,
         expiresIn: pairing.expires_in,
-        devices: target.devices,
+        devices,
+        relayUnavailable: target.devices && p2pPublished === false,
         relays: target.relays,
       }),
     )
 
-    if (target.devices || input.remote || Option.isSome(input.url)) return
+    if (devices || input.remote || Option.isSome(input.url)) return
     const url = new URL(endpoint.url)
     if (!["localhost", "127.0.0.1", "[::1]"].includes(url.hostname)) return
     process.stderr.write(

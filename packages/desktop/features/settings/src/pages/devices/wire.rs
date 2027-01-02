@@ -49,6 +49,13 @@ impl DeviceInfo {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PairP2p {
+    Ready,
+    RelayUnavailable,
+    Disabled,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PairIssued {
     pub id: Option<String>,
@@ -56,7 +63,7 @@ pub struct PairIssued {
     pub expires_in: u64,
     pub urls: Vec<String>,
     pub relays: Vec<String>,
-    pub p2p_pairing: bool,
+    pub p2p: PairP2p,
     pub hostname: Option<String>,
     pub version: Option<String>,
 }
@@ -202,17 +209,22 @@ pub fn parse_pair_response(value: &Value, info: ServerPairInfo) -> Option<PairIs
     let obj = value.get("data").and_then(Value::as_object).or_else(|| value.as_object())?;
     let code = non_empty_str(obj.get("code")).filter(|c| opencode_kit::pairing::is_pair_token(c))?;
     let expires_in = obj.get("expires_in").and_then(Value::as_u64).unwrap_or(300);
-    let id = obj
-        .get("experimental")
-        .and_then(Value::as_object)
-        .and_then(|exp| non_empty_str(exp.get("id")));
+    let exp = obj.get("experimental").and_then(Value::as_object);
+    let id = exp.and_then(|exp| non_empty_str(exp.get("id")));
+    let p2p = match exp.and_then(|exp| exp.get("p2pPublished")).and_then(Value::as_bool) {
+        Some(true) => PairP2p::Ready,
+        Some(false) if info.p2p_pairing => PairP2p::RelayUnavailable,
+        Some(false) => PairP2p::Disabled,
+        None if info.p2p_pairing => PairP2p::Ready,
+        None => PairP2p::Disabled,
+    };
     Some(PairIssued {
         id,
         code,
         expires_in,
         urls: info.urls,
         relays: info.relays,
-        p2p_pairing: info.p2p_pairing,
+        p2p,
         hostname: info.hostname,
         version: info.version,
     })

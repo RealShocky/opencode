@@ -158,6 +158,41 @@ describe("formatPairOutput", () => {
         experimental: { devices: { p2pPairing: false } },
       }),
     ).toBeUndefined()
+    expect(
+      formatWorkerJoinHint(
+        code,
+        {
+          urls: ["https://remote.example"],
+          experimental: { devices: { p2pPairing: true, relays: ["wss://relay.example.com/ws"] } },
+        },
+        false,
+      ),
+    ).toBe(
+      [
+        "Could not reach the P2P relay. Connect directly with --server instead.",
+        `opencode-link join --server 'https://remote.example' -- ${code}`,
+      ].join(os.EOL),
+    )
+    expect(
+      formatWorkerJoinHint(
+        code,
+        {
+          urls: ["http://127.0.0.1:4096"],
+          experimental: { devices: { p2pPairing: true } },
+        },
+        false,
+      ),
+    ).toBe("Could not reach the P2P relay. Connect directly with --server instead.")
+    expect(
+      formatWorkerJoinHint(
+        code,
+        {
+          urls: ["https://remote.example"],
+          experimental: { devices: { p2pPairing: false, relays: ["wss://relay.example.com/ws"] } },
+        },
+        true,
+      ),
+    ).toBe(`opencode-link join --relay 'wss://relay.example.com/ws' -- ${code}`)
   })
 
   test("remoteWarning mentions paired devices and server password", () => {

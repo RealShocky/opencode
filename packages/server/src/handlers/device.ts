@@ -38,7 +38,7 @@ import type { Machine } from "@opencode/schema/machine"
 import { makeGlobalNode } from "@opencode/util/effect/app-node"
 import { FSUtil } from "@opencode/util/fs-util"
 import { Global } from "@opencode/util/global"
-import { Context, Effect, Fiber, Layer, Option, Schedule, Schema, Scope, Semaphore, Stream } from "effect"
+import { Context, Effect, Exit, Fiber, Layer, Option, Schedule, Schema, Scope, Semaphore, Stream } from "effect"
 import type { HttpServerRequest } from "effect/http"
 import { HttpApiSchema } from "effect/http-api"
 import { ServerAuth } from "../auth"
@@ -181,7 +181,7 @@ const deviceRelays = Effect.gen(function* () {
 })
 
 const PAIR_PUBLISH_TIMEOUT_MS = 2_500
-const PAIR_BIND_WAIT_MS = 2_500
+const PAIR_COLD_WAIT_MS = 6_000
 const PAIR_SETTLED_TTL_SECS = 30
 const BIND_RETRY_INITIAL_MS = 2_000
 const BIND_RETRY_MAX_MS = 60_000
@@ -746,26 +746,14 @@ export namespace DeviceP2p {
           return Effect.void
         })
 
-        const registerPairing = Effect.fn("DeviceP2p.registerPairing")(function* (input: {
-          readonly id: string
-          readonly code: string
-          readonly workerOnly?: boolean
-        }) {
-          if (currentRelays().length === 0) return false
-          if ((!handle || signalFatal) && ensureBound) {
-            if (input.workerOnly || !attachScope) {
-              yield* recoverAndBind
-            } else {
-              // Keep HTTP pairing snappy when the relay is unreachable without interrupting the background bind.
-              const fiber = yield* Effect.forkIn(recoverAndBind, attachScope)
-              yield* Fiber.await(fiber).pipe(Effect.timeoutOption(`${PAIR_BIND_WAIT_MS} millis`))
-            }
-          }
+        const insertAndPublish = Effect.fnUntraced(function* (id: string, code: string) {
           const current = handle
           const table = pairTable
-          if (!current || !table) return false
+          if (!current || !table || currentRelays().length === 0) return false
+          // Skip deriving/inserting when a background cold bind finishes after the invitation already settled.
+          if ((yield* pairing.status(id))?.state !== "pending") return false
 
-          const lookupKey = yield* Effect.tryPromise(() => current.binding.pair.deriveTokenLookupKey(input.code)).pipe(
+          const lookupKey = yield* Effect.tryPromise(() => current.binding.pair.deriveTokenLookupKey(code)).pipe(
             Effect.catch((cause) =>
               Effect.logWarning("failed to derive P2P pairing lookup key", { cause }).pipe(Effect.as(undefined)),
             ),
@@ -789,7 +777,7 @@ export namespace DeviceP2p {
           const attached =
             handle === current &&
             pairTable === table &&
-            (yield* pairing.attachP2p(input.id, {
+            (yield* pairing.attachP2p(id, {
               pairId,
               lookupKey,
               seq: 1,
@@ -819,6 +807,30 @@ export namespace DeviceP2p {
               Effect.orElseSucceed(() => undefined),
             )
           return published !== undefined
+        })
+
+        const registerPairing = Effect.fn("DeviceP2p.registerPairing")(function* (input: {
+          readonly id: string
+          readonly code: string
+          readonly workerOnly?: boolean
+        }) {
+          if (currentRelays().length === 0) return false
+          if ((!handle || signalFatal) && ensureBound) {
+            if (input.workerOnly || !attachScope) {
+              yield* recoverAndBind
+              return yield* insertAndPublish(input.id, input.code)
+            }
+            // Fork bind and registration together so a slow cold bind still inserts and publishes
+            // in the background (if still pending) while returning p2pPublished: false on timeout.
+            const fiber = yield* Effect.forkIn(
+              recoverAndBind.pipe(Effect.andThen(insertAndPublish(input.id, input.code))),
+              attachScope,
+            )
+            const outcome = yield* Fiber.await(fiber).pipe(Effect.timeoutOption(`${PAIR_COLD_WAIT_MS} millis`))
+            if (Option.isNone(outcome)) return false
+            return Exit.isSuccess(outcome.value) && outcome.value.value
+          }
+          return yield* insertAndPublish(input.id, input.code)
         })
 
         return Service.of({

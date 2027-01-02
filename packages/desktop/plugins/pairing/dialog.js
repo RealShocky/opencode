@@ -346,6 +346,71 @@ function render(v, ctrl) {
                     })
                 );
             }
+        } else if (d.relayUnavailable === true) {
+            const orderedUrls = Array.isArray(d.urls) ? d.urls : d.address ? [d.address] : [];
+            const links = Array.isArray(d.links) && d.links.length > 0 ? d.links : d.url ? [d.url] : [];
+            const loopbackOnly = machine.isLoopbackOnly(orderedUrls);
+            const qrTargets = loopbackOnly ? [] : machine.qrUrls(orderedUrls);
+            body.push(
+                ui.text(I18n.T("relay.unavailable"), {
+                    key: "pairing-relay-unavailable",
+                    size: 13,
+                    weight: "regular",
+                    lineHeight: 20,
+                    color: "status-warning",
+                    role: "status",
+                    wrap: true,
+                })
+            );
+            if (links.length > 0) {
+                body.push(
+                    ui.col(
+                        {
+                            key: "pairing-links",
+                            w: "full",
+                            radius: 6,
+                            fill: "surface-1",
+                            px: 12,
+                            py: 8,
+                            gap: 4,
+                        },
+                        links.map((link, idx) =>
+                            ui.text(link, {
+                                key: `pairing-link-${idx}`,
+                                size: 12,
+                                weight: "regular",
+                                lineHeight: 16,
+                                color: idx === 0 ? "text-chrome" : "text-muted",
+                                mono: true,
+                                selectable: true,
+                                wrap: true,
+                            })
+                        )
+                    )
+                );
+            }
+            if (qrTargets.length > 0) {
+                const qr = Qr.Encode(JSON.stringify({ code: d.code, urls: qrTargets }));
+                body.push(
+                    frame({ h: 280, fill: "bg-base", role: "img", label: I18n.T("qr") }, [
+                        ui.box({ w: 240, h: 240, fill: ui.hex("#ffffff") }, [
+                            ui.icon(qr.icon, { size: 240, color: ui.hex("#000000") }),
+                        ]),
+                    ])
+                );
+            }
+            if (loopbackOnly) {
+                body.push(
+                    ui.text(I18n.T("loopback.note"), {
+                        key: "pairing-loopback-note",
+                        size: 12,
+                        weight: "regular",
+                        lineHeight: 16,
+                        color: "text-muted",
+                        wrap: true,
+                    })
+                );
+            }
         } else {
             // Flag-off legacy layout: unchanged.
             const qr = Qr.Encode(JSON.stringify({ code: d.code, urls: [d.address] }));
