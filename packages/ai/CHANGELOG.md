@@ -6,6 +6,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [2.8.0] - 2027-01-02
+
 ### Added
 
 - **API path overrides:** added `path?: string` to `Api.HostSettings` (accepted by `api.with({ path })` and `Api.with` across all API kinds, replacing the default request path or queued submit path) and normalized leading slashes in `Endpoint.join` to match `opencode-ai`.
